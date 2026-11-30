@@ -2,6 +2,7 @@ package modbus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/RCooLeR/jinko-exporter/bridge/internal/model"
 	"github.com/RCooLeR/jinko-exporter/bridge/internal/source"
 	"github.com/RCooLeR/jinko-exporter/bridge/internal/source/jinko"
+	"github.com/rs/zerolog/log"
 )
 
 const (
@@ -132,31 +134,25 @@ func (c *Client) Fetch(ctx context.Context) (*model.Snapshot, error) {
 	}
 
 	// Register 133 is mutable operating configuration rather than an inherent
-	// device capability, so it is deliberately re-read and gated on every Fetch.
+	// device capability, so it is re-read to gate generator metrics on every Fetch.
 	generatorPortModeWords, err := session.readApproved(generatorPortModeRead)
 	if err != nil {
 		return nil, fmt.Errorf("read generator port mode: %w", err)
 	}
-	if err := decodeGeneratorPortModeZeroOnly(generatorPortModeWords); err != nil {
-		return nil, fmt.Errorf("decode generator port mode: %w", err)
-	}
-
 	generatorEnergyWords, err := session.readApproved(generatorEnergyRead)
 	if err != nil {
 		return nil, fmt.Errorf("read generator energy and runtime: %w", err)
 	}
-	generatorEnergyMetrics, err := decodeGeneratorEnergyZeroOnly(generatorEnergyWords)
-	if err != nil {
-		return nil, fmt.Errorf("decode generator energy and runtime: %w", err)
-	}
-
 	generatorElectricalWords, err := session.readApproved(generatorElectricalRead)
 	if err != nil {
 		return nil, fmt.Errorf("read generator voltage and power: %w", err)
 	}
-	generatorElectricalMetrics, err := decodeGeneratorElectricalZeroOnly(generatorElectricalWords)
-	if err != nil {
-		return nil, fmt.Errorf("decode generator voltage and power: %w", err)
+	// Unsupported generator values must not discard independently validated
+	// inverter measurements. Keep the entire generator group absent rather than
+	// inventing nonzero values or retaining previously published zeros.
+	generatorMetrics, generatorErr := decodeGeneratorZeroOnly(generatorPortModeWords, generatorEnergyWords, generatorElectricalWords)
+	if generatorErr != nil && !errors.Is(generatorErr, errGeneratorDomainUnvalidated) {
+		return nil, fmt.Errorf("decode generator telemetry: %w", generatorErr)
 	}
 
 	loadVoltageWords, err := session.readApproved(loadVoltageRead)
@@ -438,8 +434,7 @@ func (c *Client) Fetch(ctx context.Context) (*model.Snapshot, error) {
 	}
 	metricValues = append(metricValues, bmsMetrics...)
 	metricValues = append(metricValues, energyMetrics...)
-	metricValues = append(metricValues, generatorEnergyMetrics...)
-	metricValues = append(metricValues, generatorElectricalMetrics...)
+	metricValues = append(metricValues, generatorMetrics...)
 	metrics := make([]model.Metric, 0, len(metricValues)+len(warningFaultValues)+len(externalCT.currentsA)+2)
 	for _, item := range metricValues {
 		metric, err := canonicalMetric(item.key, item.value)
@@ -500,6 +495,10 @@ func (c *Client) Fetch(ctx context.Context) (*model.Snapshot, error) {
 	}
 	if err := operationCtx.Err(); err != nil {
 		return nil, err
+	}
+	if generatorErr != nil {
+		log.Warn().Err(generatorErr).Str("source", c.Name()).
+			Msg("omitting unvalidated generator telemetry; publishing validated inverter measurements")
 	}
 	return &model.Snapshot{
 		Source:         c.Name(),

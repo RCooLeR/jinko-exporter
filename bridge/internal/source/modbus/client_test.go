@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -367,77 +368,83 @@ func TestClientFetchWrongCanaryStopsBeforeTelemetry(t *testing.T) {
 	}
 }
 
-func TestClientFetchRejectsGeneratorOutsideExactZeroDomainWithoutPartialSnapshot(t *testing.T) {
+func TestClientFetchOmitsUnvalidatedGeneratorAndRecovers(t *testing.T) {
 	tests := []struct {
-		name       string
-		responses  func(*testing.T) [][]byte
-		wantError  string
-		wantWrites int
+		name  string
+		index int
+		read  readID
+		words []uint16
 	}{
-		{
-			name: "port mode",
-			responses: func(t *testing.T) [][]byte {
-				return [][]byte{
-					makeReadResponse(t, deviceTypeRead, []uint16{0x0006}),
-					makeReadResponse(t, capabilityRead, []uint16{0xD4C0, 0x0001, 0x0203}),
-					makeReadResponse(t, generatorPortModeRead, []uint16{1}),
-				}
-			},
-			wantError:  "register 133",
-			wantWrites: 3,
-		},
-		{
-			name: "energy and runtime",
-			responses: func(t *testing.T) [][]byte {
-				return [][]byte{
-					makeReadResponse(t, deviceTypeRead, []uint16{0x0006}),
-					makeReadResponse(t, capabilityRead, []uint16{0xD4C0, 0x0001, 0x0203}),
-					makeReadResponse(t, generatorPortModeRead, []uint16{0}),
-					makeReadResponse(t, generatorEnergyRead, []uint16{0, 0, 1, 0}),
-				}
-			},
-			wantError:  "register 538",
-			wantWrites: 4,
-		},
-		{
-			name: "voltage and power",
-			responses: func(t *testing.T) [][]byte {
-				values := make([]uint16, 11)
-				values[10] = 1
-				return [][]byte{
-					makeReadResponse(t, deviceTypeRead, []uint16{0x0006}),
-					makeReadResponse(t, capabilityRead, []uint16{0xD4C0, 0x0001, 0x0203}),
-					makeReadResponse(t, generatorPortModeRead, []uint16{0}),
-					makeReadResponse(t, generatorEnergyRead, make([]uint16, 4)),
-					makeReadResponse(t, generatorElectricalRead, values),
-				}
-			},
-			wantError:  "register 671",
-			wantWrites: 5,
-		},
+		{name: "port mode", index: 2, read: generatorPortModeRead, words: []uint16{1}},
+		{name: "energy low word", index: 3, read: generatorEnergyRead, words: []uint16{0, 0, 1, 0}},
+		{name: "reported register 539", index: 3, read: generatorEnergyRead, words: []uint16{0, 0, 0, 9}},
+		{name: "electrical", index: 4, read: generatorElectricalRead, words: []uint16{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dialer := &scriptedDialer{responses: tt.responses(t)}
+			baseline := baselineMetadataTestResponses(t)
+			unvalidated := baselineMetadataTestResponses(t)
+			unvalidated[tt.index] = makeReadResponse(t, tt.read, tt.words)
+			responses := append(baseline, unvalidated[2:]...)
+			responses = append(responses, baselineMetadataTestResponses(t)[2:]...)
+			dialer := &scriptedDialer{responses: responses}
 			client, err := newClient(testModbusConfig(), dialer.DialContext)
 			if err != nil {
 				t.Fatal(err)
 			}
-			snapshot, err := client.Fetch(context.Background())
-			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("snapshot/error = %#v/%v, want %q", snapshot, err, tt.wantError)
+			var snapshots []*model.Snapshot
+			for fetch := range 3 {
+				snapshot, err := client.Fetch(context.Background())
+				if err != nil || snapshot == nil {
+					t.Fatalf("Fetch %d snapshot/error = %#v/%v", fetch, snapshot, err)
+				}
+				snapshots = append(snapshots, snapshot)
+				wantWrites := 26
+				if fetch == 0 {
+					wantWrites = 28
+				}
+				if got := len(dialer.connection(fetch).writes); got != wantWrites {
+					t.Fatalf("Fetch %d writes = %d, want %d", fetch, got, wantWrites)
+				}
+				if got := dialer.connection(fetch).closeCount; got != 1 {
+					t.Fatalf("Fetch %d connection closes = %d, want 1", fetch, got)
+				}
 			}
-			if snapshot != nil || dialer.connectionCount() != 1 || dialer.attemptCount() != 1 {
-				t.Fatalf("snapshot/connections/attempts = %#v/%d/%d, want nil/1/1", snapshot, dialer.connectionCount(), dialer.attemptCount())
+			var wantCore []model.Metric
+			for _, metric := range snapshots[0].Metrics {
+				if metric.Group != "generator" {
+					wantCore = append(wantCore, metric)
+				}
 			}
-			if writes := len(dialer.connection(0).writes); writes != tt.wantWrites {
-				t.Fatalf("writes = %d, want %d", writes, tt.wantWrites)
+			if len(wantCore) != 86 || !reflect.DeepEqual(snapshots[1].Metrics, wantCore) {
+				t.Fatal("unvalidated generator must omit all eleven generator metrics and preserve every other metric")
 			}
-			if closes := dialer.connection(0).closeCount; closes != 1 {
-				t.Fatalf("connection closes = %d, want 1", closes)
+			if !reflect.DeepEqual(snapshots[2].Metrics, snapshots[0].Metrics) {
+				t.Fatal("generator metrics did not recover when all words returned to the verified zero domain")
+			}
+			if dialer.connectionCount() != 3 || dialer.attemptCount() != 3 {
+				t.Fatal("generator omission added a retry or reconnect")
 			}
 		})
+	}
+}
+
+func TestClientFetchStillRejectsMalformedGeneratorResponses(t *testing.T) {
+	responses := baselineMetadataTestResponses(t)
+	responses[2] = makeReadResponse(t, generatorPortModeRead, []uint16{1})
+	responses[3][len(responses[3])-2] ^= 0x01 // corrupt the V5 checksum
+	dialer := &scriptedDialer{responses: responses}
+	client, err := newClient(testModbusConfig(), dialer.DialContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := client.Fetch(context.Background())
+	if err == nil || snapshot != nil {
+		t.Fatalf("malformed response snapshot/error = %#v/%v, want nil/error", snapshot, err)
+	}
+	if dialer.attemptCount() != 1 || len(dialer.connection(0).writes) != 4 {
+		t.Fatal("malformed response must stop the fixed plan without retry")
 	}
 }
 

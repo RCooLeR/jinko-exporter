@@ -25,9 +25,11 @@ raw-word and relay-state correlation task.
 The generator zero-domain stage below is deliberately narrower than a normal
 numeric promotion: its exact local words were all zero, consistent with older
 cloud zeros, but there was no fresh simultaneous cloud bracket. Production
-therefore accepts and emits only zero; any nonzero word rejects the complete
-Modbus snapshot before scale, sign, word pairing, or nonzero alias semantics
-can be inferred.
+therefore accepts and emits only zero. Any nonzero word omits the entire
+eleven-metric generator group while preserving the other 86 independently
+validated measurements. No scale, sign, word pairing, or nonzero alias semantics
+are inferred. Transport errors and invalid core measurements still reject the
+complete snapshot; the fixed read plan is unchanged.
 
 There is no raw-register option and no sequential scan of undocumented,
 reserved, configuration, or control addresses.
@@ -61,9 +63,9 @@ required before any of them can be promoted.
 | `0x0227 x 2` (`551-552`) | Two-map/schema verified; repeated complete target fetches prove transport/decoder acceptance; exact raw/cloud bracket pending | Register 551 low-nibble power switch code and register 552 full raw AC relay mask. |
 | `0x0229 x 6` (`553-558`) | Live zero verified, production raw-only | Warning words 1-2 and fault words 1-4; exact U16 words only, no per-bit interpretation. |
 | `0x0014 x 3` (`20-22`) | 12 kW target live verified; JKS-6/8/10/12/15/20H-EI line specification-gated | Rated power must be one of 6/8/10/12/15/20 kW with exactly 2 MPPT, 3 phases, and raw22 `0x0203`; the unvalidated 25 kW two-MPPT sibling and the separate 29.9/30 kW BM3 three-MPPT variants are rejected. |
-| `0x0085 x 1` (`133`) | Live zero verified, production zero-domain gate | Mutable generator-port mode/configuration word; must remain exactly zero and is re-read on every fetch. |
-| `0x0218 x 4` (`536-539`) | Live zero verified, production zero-domain only | Emits generator daily runtime, daily energy, and total energy only as raw-backed zeros; any nonzero word rejects Modbus. |
-| `0x0295 x 11` (`661-671`) | Live zero verified, production zero-domain only | Emits generator phase voltage/power and total-power canonical keys only as raw-backed zeros; any nonzero word rejects Modbus. |
+| `0x0085 x 1` (`133`) | Live zero verified, production zero-domain gate | Mutable generator-port mode/configuration word; must be exactly zero to publish generator metrics and is re-read on every fetch. |
+| `0x0218 x 4` (`536-539`) | Live zero verified, production zero-domain only | Emits generator daily runtime, daily energy, and total energy only as raw-backed zeros; any nonzero word omits the generator group only. |
+| `0x0295 x 11` (`661-671`) | Live zero verified, production zero-domain only | Emits generator phase voltage/power and total-power canonical keys only as raw-backed zeros; any nonzero word omits the generator group only. |
 | `0x024E x 2` (`590-591`) | Live verified, production | Battery power and Battery-1 current. |
 | `0x0261 x 11` (`609-619`) | Frequency/internal currents live verified; external CT bounded promotion, Stage 26 | `PG_F1`, `G_C_L1..3`, separate external currents 613-615, and CT active-power low words 616-619 paired with 705-708. |
 | `0x02C1 x 4` (`705-708`) | Positive raw capture verified; signed map-backed production, Stage 26 | External CT power high words; canonical sign extension and conservative `-32767..32767 W` per-value coherence envelope, independent total. Exact export/current correlation remains MB-006. |
@@ -862,8 +864,9 @@ after that gate passes does Modbus emit the eleven shared canonical metrics
 `GEN_P_L1..3`, `GEN_V_L1..3`, `R_T_D`, `EG_P_CT1`, `GEN_P_T`, `GEN_P_D`, and
 `GEN_P_TO`, each with value zero and the Jinko dictionary's group/name/unit.
 `EG_P_CT1` is a compatibility view of the same observed zero total as
-`GEN_P_T`; no nonzero equivalence is claimed. Any nonzero word aborts the
-entire snapshot so configured Jinko/Solarman fallback can run. No generator
+`GEN_P_T`; no nonzero equivalence is claimed. The original Stage 18 policy
+aborted the entire snapshot on a nonzero word. The current policy omits only
+the complete generator group and preserves independently validated measurements. No generator
 scale, sign, low/high pairing, phase-sum invariant, or nonzero alias is encoded.
 
 At the Stage 18 checkpoint, the immutable production plan placed these three reads immediately after the

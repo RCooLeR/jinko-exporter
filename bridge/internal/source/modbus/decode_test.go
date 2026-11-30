@@ -1,6 +1,7 @@
 package modbus
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ func TestDecodeGeneratorZeroOnlyAcceptsExactLiveDomain(t *testing.T) {
 }
 
 func TestDecodeGeneratorZeroOnlyRejectsEveryNonzeroWord(t *testing.T) {
-	if err := decodeGeneratorPortModeZeroOnly([]uint16{1}); err == nil || !strings.Contains(err.Error(), "register 133") {
+	if err := decodeGeneratorPortModeZeroOnly([]uint16{1}); !errors.Is(err, errGeneratorDomainUnvalidated) || !strings.Contains(err.Error(), "register 133") {
 		t.Fatalf("nonzero generator mode error = %v", err)
 	}
 
@@ -75,7 +76,7 @@ func TestDecodeGeneratorZeroOnlyRejectsEveryNonzeroWord(t *testing.T) {
 				values := make([]uint16, tt.words)
 				values[index] = 1
 				err := tt.call(values)
-				if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("register %d", tt.start+index)) {
+				if !errors.Is(err, errGeneratorDomainUnvalidated) || !strings.Contains(err.Error(), fmt.Sprintf("register %d", tt.start+index)) {
 					t.Fatalf("error = %v, want exact nonzero-register rejection", err)
 				}
 			})
@@ -85,17 +86,17 @@ func TestDecodeGeneratorZeroOnlyRejectsEveryNonzeroWord(t *testing.T) {
 
 func TestDecodeGeneratorZeroOnlyRequiresExactWordCounts(t *testing.T) {
 	for _, words := range [][]uint16{nil, {0, 0}} {
-		if err := decodeGeneratorPortModeZeroOnly(words); err == nil {
+		if err := decodeGeneratorPortModeZeroOnly(words); err == nil || errors.Is(err, errGeneratorDomainUnvalidated) {
 			t.Fatalf("decodeGeneratorPortModeZeroOnly(%d words) accepted", len(words))
 		}
 	}
 	for _, words := range [][]uint16{make([]uint16, 3), make([]uint16, 5)} {
-		if _, err := decodeGeneratorEnergyZeroOnly(words); err == nil {
+		if _, err := decodeGeneratorEnergyZeroOnly(words); err == nil || errors.Is(err, errGeneratorDomainUnvalidated) {
 			t.Fatalf("decodeGeneratorEnergyZeroOnly(%d words) accepted", len(words))
 		}
 	}
 	for _, words := range [][]uint16{make([]uint16, 10), make([]uint16, 12)} {
-		if _, err := decodeGeneratorElectricalZeroOnly(words); err == nil {
+		if _, err := decodeGeneratorElectricalZeroOnly(words); err == nil || errors.Is(err, errGeneratorDomainUnvalidated) {
 			t.Fatalf("decodeGeneratorElectricalZeroOnly(%d words) accepted", len(words))
 		}
 	}

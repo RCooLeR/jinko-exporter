@@ -1,6 +1,7 @@
 package modbus
 
 import (
+	"errors"
 	"fmt"
 	"math"
 )
@@ -73,12 +74,29 @@ type pvInputs struct {
 	totalPowerW float64
 }
 
+var errGeneratorDomainUnvalidated = errors.New("generator telemetry is outside the live-verified zero domain")
+
+func decodeGeneratorZeroOnly(mode, energy, electrical []uint16) ([]metricValue, error) {
+	if err := decodeGeneratorPortModeZeroOnly(mode); err != nil {
+		return nil, err
+	}
+	energyMetrics, err := decodeGeneratorEnergyZeroOnly(energy)
+	if err != nil {
+		return nil, err
+	}
+	electricalMetrics, err := decodeGeneratorElectricalZeroOnly(electrical)
+	if err != nil {
+		return nil, err
+	}
+	return append(energyMetrics, electricalMetrics...), nil
+}
+
 func decodeGeneratorPortModeZeroOnly(values []uint16) error {
 	if err := requireWordCount("generator port-mode register 133", values, 1); err != nil {
 		return err
 	}
 	if values[0] != 0 {
-		return fmt.Errorf("generator port-mode register 133 is 0x%04X; only the live-verified zero domain is accepted", values[0])
+		return fmt.Errorf("%w: generator port-mode register 133 is 0x%04X", errGeneratorDomainUnvalidated, values[0])
 	}
 	return nil
 }
@@ -127,7 +145,7 @@ func decodeGeneratorElectricalZeroOnly(values []uint16) ([]metricValue, error) {
 func requireZeroGeneratorWords(values []uint16, startRegister uint16) error {
 	for index, value := range values {
 		if value != 0 {
-			return fmt.Errorf("generator register %d is 0x%04X; only the live-verified all-zero generator domain is accepted", int(startRegister)+index, value)
+			return fmt.Errorf("%w: generator register %d is 0x%04X", errGeneratorDomainUnvalidated, int(startRegister)+index, value)
 		}
 	}
 	return nil

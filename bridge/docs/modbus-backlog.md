@@ -47,8 +47,9 @@ after all applicable gates pass:
    credential fields are redacted before evidence is retained.
 5. Live evidence proves address, scale, sign, word order, phase/total semantics,
    and any encoded invariant. Zero-only evidence never proves a nonzero domain.
-6. The decoder fails closed on unsupported values and returns no partial
-   snapshot. Tests lock exact request order/count, accepted boundaries, rejected
+6. The decoder fails closed on unsupported values. An unvalidated generator
+   group is omitted as a whole; invalid core measurements and transport failures
+   still reject the snapshot. Tests lock exact request order/count, accepted boundaries, rejected
    boundaries, metric identity, and priority-source fallback.
 7. The collected-data contract, validation ledger, request counts, and metric
    counts are updated together with the implementation.
@@ -58,7 +59,8 @@ reads, broad adjacent ranges, discovery scans, concurrent pollers, or guessed
 aliases. Do not publish an unavailable measurement as zero. The existing
 generator zeros are the deliberate exception: they are emitted only while all
 of the corresponding live-observed raw words remain exactly zero, and any
-nonzero word rejects that Modbus snapshot.
+nonzero word omits all eleven generator metrics while preserving independently
+validated inverter measurements.
 
 ## Current Safe Boundary
 
@@ -68,7 +70,7 @@ device type `0x0006`, two MPPTs, three phases, and one of the allowlisted
 Each fetch uses one fresh connection and fixed FC03 reads under one absolute
 deadline. It has no write or arbitrary-register path.
 
-The current 97-metric core comprises 86 shared canonical metrics and eleven
+The maximum 97-metric core comprises 86 shared canonical metrics and eleven
 Modbus-local fields: the register-500 run state, the register-551 power
 switch state, six raw warning/fault words, and three external-CT currents.
 The bounded CT and internal-power promotions record their evidence limits in
@@ -365,9 +367,11 @@ pass-through current rating is a separate limit.
 Registers 133, 536-539, and 661-671 are currently an exact zero-only contract.
 A nonzero capture must establish port mode, runtime and energy widths/scales,
 voltage scales, signed power pairs, phase/total behavior, and the relationship
-between `EG_P_CT1` and `GEN_P_T`. Any nonzero word continues to reject Modbus
-and invoke configured cloud fallback until a complete mode-specific contract is
-validated.
+between `EG_P_CT1` and `GEN_P_T`. Until a complete mode-specific contract is
+validated, any nonzero word omits the entire eleven-metric generator group.
+The other 86 validated metrics remain available; malformed transport responses
+and failures in core measurements still reject Modbus. Returning to the exact
+all-zero domain restores the generator metrics on the next successful fetch.
 
 ### MB-011 TODO: Smart Load/AUX Port
 

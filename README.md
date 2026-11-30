@@ -49,7 +49,8 @@ Prometheus info family. Set `MODBUS_METADATA_ENABLED=false` to opt out.
 The BMS mirror read adds charge voltage, discharge-current limit and measured
 BMS voltage, and supplies independent BMS SOC/temperature instead of inverter
 aliases. Unverified BMS-current encoding and zero-only fields stay unpublished.
-The core contains 97 numeric metrics; requests are 32 first / 26 subsequent
+The core contains up to 97 numeric metrics (86 when unvalidated generator
+readings are omitted); requests are 32 first / 26 subsequent
 with metadata, or 28 first / 26 subsequent without it.
 
 In `serve`, Jinko OAuth expiry tracking—and token rotation when refresh is
