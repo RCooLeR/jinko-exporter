@@ -1,17 +1,36 @@
-# JinkoBridge
+![JinkoBridge](https://raw.githubusercontent.com/RCooLeR/jinko-exporter/master/assets/jinko.png)
 
-![JinkoBridge](https://raw.githubusercontent.com/RCooLeR/jinko-exporter/main/assets/jinko.png)
+## Quick overview
 
-JinkoBridge is an unofficial read-only bridge for Jinko and compatible
-Solarman-backed solar telemetry. It supports Jinko, Solarman OpenAPI, and a
-locked local Solarman V5/Modbus profile, exposes Prometheus metrics on
-`/metrics`, and can publish Home Assistant MQTT Discovery entities.
+JinkoBridge (`jinko_exporter`) is an unofficial read-only bridge for Jinko and compatible Solarman-backed solar telemetry. It supports the Jinko cloud, Solarman OpenAPI, and a locked local Solarman V5/Modbus profile with failover between them, exposes Prometheus metrics on `/metrics`, and can publish Home Assistant MQTT Discovery entities. It never sends control commands to the inverter.
 
-## Local-First Docker Compose
+- Images for `linux/amd64` and `linux/arm64`, published as `rcooler/jinko_exporter`.
+- Source, documentation and Home Assistant cards: [GitHub](https://github.com/RCooLeR/jinko-exporter)
 
-This example contains placeholders only. Create the referenced secret files
-locally; do not put tokens or passwords in Compose environment values or commit
-them to source control.
+## [Changelog](https://github.com/RCooLeR/jinko-exporter/releases)
+
+### 1.2.0 - 2026-11-11
+
+- Added an optional upstream Shelly Pro 3EM grid-input meter and stabilizer support in the Home Assistant cards.
+- More local Modbus telemetry: UPS phase and total values, internal grid power, signed external CT readings, verified BMS mirrors and firmware metadata.
+- Shelly telemetry stays live independently of the inverter; stale and offline cloud telemetry is rejected.
+- Persistent MQTT discovery state and additional diagnostics.
+- Bridge migrated to Go 1.27 (built with 1.27.4); cards migrated to TypeScript 7 and Vite 8 and now show the net daily grid balance.
+
+### 1.1.0 - 2026-08-17
+
+- Added the local Solarman V5/Modbus source with hardened failover between the local, Jinko and Solarman sources.
+- Added Shelly Pro 3EM grid-load metering.
+- Added a new Home Assistant cards package.
+- Hardened release verification and packaging.
+
+Full history: [GitHub Releases](https://github.com/RCooLeR/jinko-exporter/releases)
+
+## Installation
+
+### Local-first Docker Compose
+
+This example contains placeholders only. Create the referenced secret files locally; do not put tokens or passwords in Compose environment values or commit them to source control.
 
 ```yaml
 services:
@@ -79,26 +98,37 @@ secrets:
   #   file: ./secrets/mqtt_password
 ```
 
-All three source configurations are required when all three appear in
-`EXPORTER_SOURCE_PRIORITY`. Run one supervised Modbus-only `fetch` before
-enabling the long-running local-first chain. The local profile uses one fresh
-connection per fetch, fixed FC03 reads only, and no write or arbitrary-register
-path. It targets the JKS-6/8/10/12/15/20H-EI family shape; only the 12 kW target
-has been fully live-correlated.
+### Sources
 
-`EXPORTER_METRICS_DROP_SOURCE_LABEL=true` also enables primary-surface
-projection by default, keeping ordinary Prometheus key/group/name/unit labels
-stable through failover. Jinko token expiry tracking—and token rotation when
-refresh is configured—continues in `serve` even while Modbus supplies every
-snapshot, without making Jinko detail requests while the local source is
-healthy. The private writable state mount is therefore required when automatic
-refresh is enabled.
+All three source configurations are required when all three appear in `EXPORTER_SOURCE_PRIORITY`. Run one supervised Modbus-only `fetch` before enabling the long-running local-first chain. The local profile uses one fresh connection per fetch, fixed FC03 reads only, and no write or arbitrary-register path. It targets the JKS-6/8/10/12/15/20H-EI family shape; only the 12 kW target has been fully live-correlated.
 
-Prometheus endpoint: `http://localhost:9876/metrics`
+`EXPORTER_METRICS_DROP_SOURCE_LABEL=true` also enables primary-surface projection by default, keeping ordinary Prometheus key/group/name/unit labels stable through failover. Jinko token expiry tracking, and token rotation when refresh is configured, continues in `serve` even while Modbus supplies every snapshot, without making Jinko detail requests while the local source is healthy. The private writable state mount is therefore required when automatic refresh is enabled.
 
-Full setup, source-specific requirements, Modbus validation evidence, and open
-hardware-dependent work are documented at
-[github.com/RCooLeR/jinko-exporter](https://github.com/RCooLeR/jinko-exporter).
-Published images and releases are available from
-[Docker Hub](https://hub.docker.com/r/rcooler/jinko_exporter) and
-[GitHub Releases](https://github.com/RCooLeR/jinko-exporter/releases).
+Full setup and source-specific requirements: [installation](https://github.com/RCooLeR/jinko-exporter/blob/master/bridge/docs/installation.md) · [configuration](https://github.com/RCooLeR/jinko-exporter/blob/master/bridge/docs/configuration.md)
+
+### Prometheus scrape job
+
+```yaml
+  - job_name: 'jinko'
+    scrape_interval: 60s
+    static_configs:
+      - targets: ['jinko_bridge:9876']
+```
+
+### Endpoints
+
+```text
+http://localhost:9876/metrics
+http://localhost:9876/healthz
+http://localhost:9876/readyz
+```
+
+## PS
+
+- The HTTP listener has no authentication and MQTT state carries device serials and site IDs. Run the bridge on a private network only.
+- Modbus validation evidence and open hardware-dependent work: [Modbus validation](https://github.com/RCooLeR/jinko-exporter/blob/master/bridge/docs/modbus-validation.md).
+- Data may be delayed, incomplete, renamed by upstream services, or unavailable. Use official vendor applications and certified equipment for safety-critical, warranty, regulatory, billing, or operational decisions.
+
+## Legal
+
+MIT licensed. JinkoBridge is an unofficial DIY open-source project and is not affiliated with, endorsed by, sponsored by, or supported by Jinko Solar, Solarman, Deye, or any related vendor. Product names are trademarks of their respective owners and are used only to describe compatibility and integration.

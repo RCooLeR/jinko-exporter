@@ -39,14 +39,18 @@ func TestValidationEvidenceOptInDoesNotChangeMetricsMetadataOrRequests(t *testin
 						t.Fatalf("Fetch(): %v / %v", snapshot, err)
 					}
 					conn := dialer.connection(fetch)
-					wantReads := 26
+					wantReads := 25
 					if fetch == 0 {
-						wantReads = 28
+						wantReads = 27
 						if metadata {
-							wantReads = 32
+							wantReads = 31
 						}
 					}
-					if len(snapshot.Metrics) != 97 || len(conn.writes) != wantReads || conn.closeCount != 1 || conn.deadlineCalls != 1 {
+					wantCount := 85
+					if metadata {
+						wantCount = 97
+					}
+					if len(snapshot.Metrics) != wantCount || len(conn.writes) != wantReads || conn.closeCount != 1 || conn.deadlineCalls != 1 {
 						t.Fatalf("enabled=%t fetch=%d metrics/reads/closes/deadlines=%d/%d/%d/%d", enabled, fetch, len(snapshot.Metrics), len(conn.writes), conn.closeCount, conn.deadlineCalls)
 					}
 					if !enabled {
@@ -80,9 +84,9 @@ func TestValidationEvidenceOptInDoesNotChangeMetricsMetadataOrRequests(t *testin
 						t.Fatal("successive snapshots share the same evidence instance")
 					}
 				}
-				wantResponses := 54
+				wantResponses := 52
 				if metadata {
-					wantResponses = 58
+					wantResponses = 56
 				}
 				if dialer.attemptCount() != 2 || dialer.responseCount() != wantResponses {
 					t.Fatal("validation evidence added a connection or response")
@@ -112,7 +116,7 @@ func TestValidationEvidencePreservesAllUninterpretedBMSBits(t *testing.T) {
 			if err != nil || snapshot == nil || snapshot.ModbusEvidence == nil {
 				t.Fatalf("Fetch() failed or lost evidence: %v", err)
 			}
-			if !reflect.DeepEqual(snapshot.ModbusEvidence.BMSWords[:], words) || len(snapshot.Metrics) != 97 {
+			if !reflect.DeepEqual(snapshot.ModbusEvidence.BMSWords[:], words) || len(snapshot.Metrics) != 85 {
 				t.Fatal("raw bits were discarded, interpreted, or added as metrics")
 			}
 			for _, metric := range snapshot.Metrics {

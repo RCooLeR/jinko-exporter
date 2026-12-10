@@ -25,7 +25,7 @@ const (
 	energyRead
 	gridPowerLowRead
 	gridPowerHighRead
-	outputScalarRead
+	outputBlockRead
 	loadVoltageRead
 	directLoadPowerLowRead
 	loadFrequencyRead
@@ -37,7 +37,7 @@ const (
 	generatorPortModeRead
 	generatorEnergyRead
 	generatorElectricalRead
-	outputPowerHighRead
+	_ // Retired separate output-power high-word read.
 	relayStatusRead
 	externalCTPowerHighRead
 	internalGridPowerLowRead
@@ -89,10 +89,10 @@ func approvedReadSpec(id readID) (readSpec, bool) {
 		return readSpec{name: "grid-power-low-words", sequence: 0x0C, start: 0x026E, quantity: 4}, true
 	case gridPowerHighRead:
 		return readSpec{name: "grid-power-high-words", sequence: 0x0D, start: 0x02AF, quantity: 4}, true
-	case outputScalarRead:
-		return readSpec{name: "output-scalars", sequence: 0x0E, start: 0x0273, quantity: 12}, true
-	case outputPowerHighRead:
-		return readSpec{name: "output-power-high-words", sequence: 0x0F, start: 0x02B3, quantity: 5}, true
+	case outputBlockRead:
+		// Both halves of output active power come from the same FC03 response.
+		// Intervening registers are not promoted to new metrics by this read.
+		return readSpec{name: "output-scalars-and-powers", sequence: 0x24, start: 627, quantity: 69}, true
 	case relayStatusRead:
 		return readSpec{name: "power-and-ac-relay-status", sequence: 0x19, start: 0x0227, quantity: 2}, true
 	case loadVoltageRead:

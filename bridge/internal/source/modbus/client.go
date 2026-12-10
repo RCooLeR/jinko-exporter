@@ -2,6 +2,7 @@ package modbus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/RCooLeR/jinko-exporter/bridge/internal/model"
 	"github.com/RCooLeR/jinko-exporter/bridge/internal/source"
 	"github.com/RCooLeR/jinko-exporter/bridge/internal/source/jinko"
+	"github.com/rs/zerolog/log"
 )
 
 const (
@@ -24,13 +26,14 @@ var _ source.Source = (*Client)(nil)
 // Client is deliberately a closed, read-only profile. It has no API for raw
 // Modbus frames, arbitrary register addresses, or Modbus write functions.
 type Client struct {
-	cfg          config.ModbusConfig
-	host         netip.Addr
-	loggerSerial uint32
-	dial         dialContextFunc
-	gate         chan struct{}
-	capabilities *profileCapabilities
-	metadata     map[string]string
+	cfg           config.ModbusConfig
+	host          netip.Addr
+	loggerSerial  uint32
+	dial          dialContextFunc
+	gate          chan struct{}
+	capabilities  *profileCapabilities
+	metadata      map[string]string
+	energyDivisor energyDivisor
 }
 
 func New(cfg config.ModbusConfig) (*Client, error) {
@@ -127,36 +130,36 @@ func (c *Client) Fetch(ctx context.Context) (*model.Snapshot, error) {
 		if err := operationCtx.Err(); err != nil {
 			return nil, err
 		}
+		divisor, energyErr := energyDivisorForFirmware(metadata)
 		c.capabilities = &capabilities
 		c.metadata = metadata
+		c.energyDivisor = divisor
+		if energyErr != nil {
+			log.Warn().Err(energyErr).Str("source", "modbus").
+				Msg("omitting unvalidated energy telemetry; publishing other validated inverter measurements")
+		}
 	}
 
 	// Register 133 is mutable operating configuration rather than an inherent
-	// device capability, so it is deliberately re-read and gated on every Fetch.
+	// device capability, so it is re-read to gate generator metrics on every Fetch.
 	generatorPortModeWords, err := session.readApproved(generatorPortModeRead)
 	if err != nil {
 		return nil, fmt.Errorf("read generator port mode: %w", err)
 	}
-	if err := decodeGeneratorPortModeZeroOnly(generatorPortModeWords); err != nil {
-		return nil, fmt.Errorf("decode generator port mode: %w", err)
-	}
-
 	generatorEnergyWords, err := session.readApproved(generatorEnergyRead)
 	if err != nil {
 		return nil, fmt.Errorf("read generator energy and runtime: %w", err)
 	}
-	generatorEnergyMetrics, err := decodeGeneratorEnergyZeroOnly(generatorEnergyWords)
-	if err != nil {
-		return nil, fmt.Errorf("decode generator energy and runtime: %w", err)
-	}
-
 	generatorElectricalWords, err := session.readApproved(generatorElectricalRead)
 	if err != nil {
 		return nil, fmt.Errorf("read generator voltage and power: %w", err)
 	}
-	generatorElectricalMetrics, err := decodeGeneratorElectricalZeroOnly(generatorElectricalWords)
-	if err != nil {
-		return nil, fmt.Errorf("decode generator voltage and power: %w", err)
+	// Unsupported generator values must not discard independently validated
+	// inverter measurements. Keep the entire generator group absent rather than
+	// inventing nonzero values or retaining previously published zeros.
+	generatorMetrics, generatorErr := decodeGeneratorZeroOnly(generatorPortModeWords, generatorEnergyWords, generatorElectricalWords)
+	if generatorErr != nil && !errors.Is(generatorErr, errGeneratorDomainUnvalidated) {
+		return nil, fmt.Errorf("decode generator telemetry: %w", generatorErr)
 	}
 
 	loadVoltageWords, err := session.readApproved(loadVoltageRead)
@@ -216,21 +219,21 @@ func (c *Client) Fetch(ctx context.Context) (*model.Snapshot, error) {
 		return nil, fmt.Errorf("decode grid powers: %w", err)
 	}
 
-	outputWords, err := session.readApproved(outputScalarRead)
+	outputBlock, err := session.readApproved(outputBlockRead)
 	if err != nil {
-		return nil, fmt.Errorf("read output scalars: %w", err)
+		return nil, fmt.Errorf("read output scalars and powers: %w", err)
 	}
-	outputPowerHighWords, err := session.readApproved(outputPowerHighRead)
-	if err != nil {
-		return nil, fmt.Errorf("read output power high words: %w", err)
-	}
+	// The parser requires all 69 words. Do not combine halves from separate
+	// replies or reuse the intervening words as independently validated metrics.
+	outputWords := outputBlock[:12]          // R627-638.
+	outputPowerHighWords := outputBlock[64:] // R691-695.
 	output, err := decodeOutputScalars(outputWords)
 	if err != nil {
 		return nil, fmt.Errorf("decode output scalars: %w", err)
 	}
-	outputPowers, err := decodeOutputActivePowers(outputWords, outputPowerHighWords)
-	if err != nil {
-		return nil, fmt.Errorf("decode output active powers: %w", err)
+	outputPowers, outputPowerErr := decodeOutputActivePowers(outputWords, outputPowerHighWords)
+	if outputPowerErr != nil && !errors.Is(outputPowerErr, errOutputPowerIncoherent) {
+		return nil, fmt.Errorf("decode output active powers: %w", outputPowerErr)
 	}
 
 	pvWords, err := session.readApproved(pvInputRead)
@@ -297,9 +300,12 @@ func (c *Client) Fetch(ctx context.Context) (*model.Snapshot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read energy counters: %w", err)
 	}
-	energyMetrics, err := decodeEnergyMetrics(energyWords)
-	if err != nil {
-		return nil, fmt.Errorf("decode energy counters: %w", err)
+	var energyMetrics []metricValue
+	if c.energyDivisor != 0 {
+		energyMetrics, err = decodeEnergyMetrics(energyWords, c.energyDivisor)
+		if err != nil {
+			return nil, fmt.Errorf("decode energy counters: %w", err)
+		}
 	}
 
 	if evidence != nil {
@@ -416,10 +422,6 @@ func (c *Client) Fetch(ctx context.Context) (*model.Snapshot, error) {
 		{key: "AC2", value: output.currents[1]},
 		{key: "AC3", value: output.currents[2]},
 		{key: "A_Fo1", value: output.frequencyHz},
-		{key: "INV_O_P_L1", value: outputPowers[0]},
-		{key: "INV_O_P_L2", value: outputPowers[1]},
-		{key: "INV_O_P_L3", value: outputPowers[2]},
-		{key: "INV_O_P_T", value: outputPowers[3]},
 		{key: "DP1", value: pv.powersW[0]},
 		{key: "DP2", value: pv.powersW[1]},
 		{key: "DV1", value: pv.voltagesV[0]},
@@ -436,10 +438,17 @@ func (c *Client) Fetch(ctx context.Context) (*model.Snapshot, error) {
 		{key: "B_C1", value: batteryCurrent},
 		{key: "AC", value: float64(acRelayStatus)},
 	}
+	if outputPowerErr == nil {
+		metricValues = append(metricValues,
+			metricValue{key: "INV_O_P_L1", value: outputPowers[0]},
+			metricValue{key: "INV_O_P_L2", value: outputPowers[1]},
+			metricValue{key: "INV_O_P_L3", value: outputPowers[2]},
+			metricValue{key: "INV_O_P_T", value: outputPowers[3]},
+		)
+	}
 	metricValues = append(metricValues, bmsMetrics...)
 	metricValues = append(metricValues, energyMetrics...)
-	metricValues = append(metricValues, generatorEnergyMetrics...)
-	metricValues = append(metricValues, generatorElectricalMetrics...)
+	metricValues = append(metricValues, generatorMetrics...)
 	metrics := make([]model.Metric, 0, len(metricValues)+len(warningFaultValues)+len(externalCT.currentsA)+2)
 	for _, item := range metricValues {
 		metric, err := canonicalMetric(item.key, item.value)
@@ -500,6 +509,14 @@ func (c *Client) Fetch(ctx context.Context) (*model.Snapshot, error) {
 	}
 	if err := operationCtx.Err(); err != nil {
 		return nil, err
+	}
+	if generatorErr != nil {
+		log.Warn().Err(generatorErr).Str("source", c.Name()).
+			Msg("omitting unvalidated generator telemetry; publishing validated inverter measurements")
+	}
+	if outputPowerErr != nil {
+		log.Warn().Err(outputPowerErr).Str("source", c.Name()).
+			Msg("omitting incoherent output active powers; publishing remaining validated measurements")
 	}
 	return &model.Snapshot{
 		Source:         c.Name(),

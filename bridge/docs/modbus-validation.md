@@ -25,9 +25,11 @@ raw-word and relay-state correlation task.
 The generator zero-domain stage below is deliberately narrower than a normal
 numeric promotion: its exact local words were all zero, consistent with older
 cloud zeros, but there was no fresh simultaneous cloud bracket. Production
-therefore accepts and emits only zero; any nonzero word rejects the complete
-Modbus snapshot before scale, sign, word pairing, or nonzero alias semantics
-can be inferred.
+therefore accepts and emits only zero. Any nonzero word omits the entire
+eleven-metric generator group while preserving the other 86 independently
+validated measurements. No scale, sign, word pairing, or nonzero alias semantics
+are inferred. Transport errors and invalid core measurements still reject the
+complete snapshot; the fixed read plan is unchanged.
 
 There is no raw-register option and no sequential scan of undocumented,
 reserved, configuration, or control addresses.
@@ -61,9 +63,9 @@ required before any of them can be promoted.
 | `0x0227 x 2` (`551-552`) | Two-map/schema verified; repeated complete target fetches prove transport/decoder acceptance; exact raw/cloud bracket pending | Register 551 low-nibble power switch code and register 552 full raw AC relay mask. |
 | `0x0229 x 6` (`553-558`) | Live zero verified, production raw-only | Warning words 1-2 and fault words 1-4; exact U16 words only, no per-bit interpretation. |
 | `0x0014 x 3` (`20-22`) | 12 kW target live verified; JKS-6/8/10/12/15/20H-EI line specification-gated | Rated power must be one of 6/8/10/12/15/20 kW with exactly 2 MPPT, 3 phases, and raw22 `0x0203`; the unvalidated 25 kW two-MPPT sibling and the separate 29.9/30 kW BM3 three-MPPT variants are rejected. |
-| `0x0085 x 1` (`133`) | Live zero verified, production zero-domain gate | Mutable generator-port mode/configuration word; must remain exactly zero and is re-read on every fetch. |
-| `0x0218 x 4` (`536-539`) | Live zero verified, production zero-domain only | Emits generator daily runtime, daily energy, and total energy only as raw-backed zeros; any nonzero word rejects Modbus. |
-| `0x0295 x 11` (`661-671`) | Live zero verified, production zero-domain only | Emits generator phase voltage/power and total-power canonical keys only as raw-backed zeros; any nonzero word rejects Modbus. |
+| `0x0085 x 1` (`133`) | Live zero verified, production zero-domain gate | Mutable generator-port mode/configuration word; must be exactly zero to publish generator metrics and is re-read on every fetch. |
+| `0x0218 x 4` (`536-539`) | Live zero verified, production zero-domain only | Emits generator daily runtime, daily energy, and total energy only as raw-backed zeros; any nonzero word omits the generator group only. |
+| `0x0295 x 11` (`661-671`) | Live zero verified, production zero-domain only | Emits generator phase voltage/power and total-power canonical keys only as raw-backed zeros; any nonzero word omits the generator group only. |
 | `0x024E x 2` (`590-591`) | Live verified, production | Battery power and Battery-1 current. |
 | `0x0261 x 11` (`609-619`) | Frequency/internal currents live verified; external CT bounded promotion, Stage 26 | `PG_F1`, `G_C_L1..3`, separate external currents 613-615, and CT active-power low words 616-619 paired with 705-708. |
 | `0x02C1 x 4` (`705-708`) | Positive raw capture verified; signed map-backed production, Stage 26 | External CT power high words; canonical sign extension and conservative `-32767..32767 W` per-value coherence envelope, independent total. Exact export/current correlation remains MB-006. |
@@ -174,7 +176,9 @@ References:
 
 All sixteen registers are documented `R` values in the P3 FC03 real-time
 area. Daily counters are U16 values; lifetime counters are U32 pairs with the
-low word first. Every count represents `0.1 kWh`.
+low word first. The firmware captured in this stage uses `0.1 kWh` per count;
+the firmware-specific compatibility rule in Stage 34 supersedes applying that
+scale unconditionally.
 
 ### Live result: 2026-08-15
 
@@ -389,14 +393,16 @@ was ramping. Voltages, currents and frequency also closely matched cloud, and
 same-frame `V*I` values were physically consistent with the power magnitude.
 Therefore output voltages 627-629 (`0.1 V`), signed currents 630-632
 (`0.01 A`) and frequency 638 (`0.01 Hz`) are production-promoted through the
-fixed `627 x 12` read. Active powers 633-636 are production-promoted with the
-immediately following fixed `691 x 5` read in a conservative signed domain.
+historical `627 x 12` read. Active powers 633-636 were promoted with the
+immediately following `691 x 5` read in a conservative signed domain. Stage 37
+replaces both requests with one `627 x 69` response containing both halves.
 Each low/high pair is joined low-word-first and interpreted as two's-complement
 signed 32-bit. Every active high must be the canonical sign extension
 `0x0000` or `0xFFFF`, every joined value must remain in
 `-0x7FFF..0x7FFF W`, and the exact signed sum of the three phases must equal the
-dedicated total. These gates emit `INV_O_P_L1..3` and `INV_O_P_T` atomically or
-reject the entire Modbus snapshot.
+dedicated total. These gates emit `INV_O_P_L1..3` and `INV_O_P_T` atomically.
+Stage 36 narrows range and phase-sum failures to omission of this group;
+unsupported encodings and protocol failures still reject the entire snapshot.
 
 The symmetric `0x7FFF` boundary is deliberately narrower than the wire type.
 For example, low words encoding `-100/+20/+30/-50 W` are
@@ -862,8 +868,9 @@ after that gate passes does Modbus emit the eleven shared canonical metrics
 `GEN_P_L1..3`, `GEN_V_L1..3`, `R_T_D`, `EG_P_CT1`, `GEN_P_T`, `GEN_P_D`, and
 `GEN_P_TO`, each with value zero and the Jinko dictionary's group/name/unit.
 `EG_P_CT1` is a compatibility view of the same observed zero total as
-`GEN_P_T`; no nonzero equivalence is claimed. Any nonzero word aborts the
-entire snapshot so configured Jinko/Solarman fallback can run. No generator
+`GEN_P_T`; no nonzero equivalence is claimed. The original Stage 18 policy
+aborted the entire snapshot on a nonzero word. The current policy omits only
+the complete generator group and preserves independently validated measurements. No generator
 scale, sign, low/high pairing, phase-sum invariant, or nonzero alias is encoded.
 
 At the Stage 18 checkpoint, the immutable production plan placed these three reads immediately after the
@@ -1683,3 +1690,172 @@ MB-016 still need observed states and compatible meanings. DC-link MB-015 has
 no accepted address, and reactive power remains explicitly out of scope. No
 new live device/cloud request, deployment, container operation, inverter
 setting, or wiring change was made while implementing and testing this stage.
+
+## Stage 34: Firmware-Specific Energy Units
+
+The metadata and energy capture after the vendor firmware update requires a
+different divisor for registers 514-529. The old firmware keeps its existing
+tenths-of-kWh decoding; the updated firmware uses whole kWh. The decoder selects
+only these two recorded protocol/control/communication tuples:
+
+| Capture | Protocol | Control | Communication | kWh/count |
+| --- | --- | --- | --- | --- |
+| 2026-10-08 | `0104` | `3001-1087` | `0000-2002-2017` | `0.1` |
+| 2026-11-30 | `0105` | `3001-1133` | `0000-2001-C048` | `1` |
+
+The newer capture used one owner-authorized production read plan while the
+bridge was stopped, from `2026-11-30T16:00:29Z` to `16:00:37Z`. All 32 approved
+FC03 responses passed existing transport and decoder gates. No write,
+additional register range, retry or cloud request was made. Energy words were:
+
+```text
+514-529 = [9,10,1230,0,1260,0,34,0,3338,0,18527,0,33,3701,0,2]
+```
+
+Earlier same-day recorded totals, before this firmware capture, were
+1230.2 kWh charged, 1259.3 kWh discharged, 3337.9 kWh imported and
+18527.7 kWh exported. Keeping the old divisor on the new words incorrectly
+produces 123, 126, 333.8 and 1852.7 kWh. The updated tuple instead produces
+1230, 1260, 3338 and 18527 kWh. Whole-count resolution can lose the prior
+fractional part; the bridge does not invent missing tenths or rewrite history.
+
+This is an explicit compatibility decision for the observed target tuple,
+supported by counter continuity and upstream reports of the same energy-unit
+change ([ha-solarman issue 782](https://github.com/davidrapan/ha-solarman/issues/782),
+[evcc change 33074](https://github.com/evcc-io/evcc/pull/33074)). A contemporaneous
+independent Solarman/display comparison of the new firmware remains pending;
+the available private export is still from October 8. These sources do not
+justify applying the scale to every protocol-0105 device or a numeric firmware
+threshold. Nonzero PV/grid operation was not present in this capture and is
+not newly validated by it. No previously unvalidated BMS or fault word is
+promoted, and the nonzero phantom generator counter remains omitted.
+
+The scale is cached with successful profile/metadata acquisition. The default
+request budget remains 32 on the first fetch and 26 thereafter. Metadata-disabled
+operation still uses 28/26 requests, but now omits all twelve energy metrics.
+An unknown tuple also omits those metrics and warns at profile acquisition;
+other validated measurements remain available. This leaves 85 metrics, or 74
+when the eleven unvalidated generator metrics are also omitted. A recognized
+tuple retains the 97-metric maximum, or 86 without generator telemetry.
+Restart the bridge after a firmware update to refresh the cached tuple.
+
+Regression coverage includes both tuples, all twelve energy keys, U32
+low-word-first counters, legacy fractions, missing/changed metadata, invalid
+divisors, failed metadata acquisition, unchanged non-energy values and exact
+first/subsequent request bytes. The Android parser consumes normalized kWh
+unchanged for both versions and leaves absent energy unknown while retaining
+fresh battery readings. Metric names, MQTT discovery identities, kWh units
+and the Home Assistant card contract are unchanged.
+
+## Stage 35: Bounded V5 Heartbeat Handling
+
+Operator logs reported `refusing V5 response length 14` at several different
+approved register blocks. The former envelope reader rejected the declared
+length after reading only `A5 01 00`, so those logs do not establish the control
+code, checksum or identity of the incoming frame. They establish a framing
+failure before any Modbus payload or register value was decoded.
+
+The [pysolarmanv5 protocol documentation](https://github.com/jmccrohan/pysolarmanv5/blob/main/docs/solarmanv5_protocol.rst)
+defines control `0x4710` as heartbeat traffic. Actual captures in
+[upstream issue 19](https://github.com/jmccrohan/pysolarmanv5/issues/19) show a
+14-byte envelope with a one-byte zero payload, including heartbeats interleaved
+with normal Modbus replies. This is protocol evidence for a narrowly accepted
+service envelope, not a live capture from this installation.
+
+The transport reads complete length-delimited envelopes within its existing
+128-byte allocation cap. It consumes only this exact heartbeat shape after
+validating the start/end markers, declared length, checksum and configured
+logger identity. Heartbeat sequence bytes belong to the logger and are not
+treated as the outstanding FC03 response sequence. A maximum of four heartbeats
+is accepted across one fetch; the fifth aborts the session. The original
+absolute deadline, one approved FC03 send per read, response sequence checks,
+RTU CRC and register decoders remain unchanged. No heartbeat acknowledgement,
+clock update, retry, reconnect or extra register read is sent.
+
+Offline regression coverage exercises heartbeats before and between replies,
+fragmented/coalesced streams, malformed service envelopes, wrong logger
+identity, stale Modbus responses, session-wide limits and missing replies.
+An accepted service envelope emits an informational heartbeat message without
+raw bytes or the logger serial. A subsequent successful local poll after an
+operator rebuild is still needed to confirm recovery on the target logger.
+
+## Stage 36: Isolated Output-Power Coherence Failures
+
+An operator log reported output pair 633/691 decoding to `65479 W` after the
+heartbeat update. Given the decoder's validated high-word domain, this means
+low `0xFFC7` and high `0x0000`; a coherent signed `-57 W` would require high
+`0xFFFF`. The log establishes an incoherent pair, not an actual `-57 W`
+measurement or a collision with cloud polling. It cannot distinguish a sign
+change between the two requests from a non-atomic firmware register update.
+
+The signed domain and exact phase-sum gates remain unchanged. A range or sum
+failure now omits all four `INV_O_P_L1..3`/`INV_O_P_T` metrics for that fetch,
+instead of discarding separately validated battery measurements. Every active
+high word is checked for supported encoding before this classification, so an
+early incoherent phase cannot conceal an unsupported later high word. Wrong
+word counts, unsupported high words, transport/CRC failures and invalid
+remaining measurements still abort the entire fetch.
+
+The client must complete the original fixed plan under the same absolute
+deadline before publishing the remaining metrics and an omission warning.
+There is no sign repair, zero substitution, stale-value reuse, extra read,
+retry or reconnect. The next coherent poll restores all four powers. A
+recognized firmware tuple yields 93 rather than 97 metrics on an otherwise
+valid poll, or 82 rather than 86 when generator telemetry is also omitted.
+
+Offline regressions cover the reported pair, both sign-tear directions, sum
+mismatch, later invalid encodings/measurements, retained SOC, exact request
+budgets and recovery on the next coherent poll. This changes error isolation,
+not the evidence supporting register meanings or the accepted value domain.
+
+## Stage 37: Single-Response Output Acquisition
+
+The owner authorized validation and deployment of one FC03 block `627 x 69`
+after a production output pair decoded to `65479 W`. The V104.2 and HV
+V104.3.1 maps place 627-695 in the read-only real-time area and retain the
+existing output scalar and low/high-word meanings. This is a specific block
+acquisition change, not a generic read or discovery scan. Intervening words,
+including reserved entries, are transferred but never interpreted or emitted;
+the other approved measurements retain their own reads and validation.
+
+With the operator confirming that local pollers were stopped, one exact
+request ran from `2026-12-04T16:18:10.4894206Z` to
+`2026-12-04T16:18:10.7362195Z`. The target returned all 69 words in one
+170-byte V5 frame through the production transport/parser, with valid logger
+identity, sequence, outer checksum, FC03 byte count and RTU CRC. The probe
+used one connection, one send, an eight-second absolute deadline and an
+exclusive attempt marker; no retry, reconnect, acknowledgement or write was
+performed. No simultaneous cloud request or independent display reading was
+taken. The selected raw output fields were:
+
+```text
+R627-638: 2328 2307 2350 65526 65516 60 65478 65459 111 65512 270 5004
+R691-695: 65535 65535 0 65535 0
+phase/total power: -58 / -77 / +111 / -24 W
+voltage: 232.8 / 230.7 / 235.0 V
+current: -0.10 / -0.20 / +0.60 A
+frequency: 50.04 Hz
+```
+
+The signed phase sum is exactly the dedicated total. This establishes that
+the post-update target accepts the combined range and can supply coherent
+negative high words in the same response. It does not establish an independent
+power calibration or prove that every previous mismatch came from request
+timing. Compatibility on older firmware is covered by protocol/decoder tests
+and the compatible maps, not a new live read of an older-firmware device.
+
+Production replaces the old sequences `0x0E`/`0x0F` with one fixed sequence
+`0x24`. Old short output replies cannot satisfy that request. The frame cap is
+raised from 128 to exactly 170 bytes, the size of the largest approved reply;
+oversized frames remain rejected before allocation. The plan is now 31 reads
+on the default first fetch and 25 thereafter, or 27/25 with metadata disabled.
+Canonical metrics, units and firmware-specific energy decoding are unchanged.
+
+This removes the client's inter-request output sign-change window. A single
+FC03 response does not guarantee atomic device-side register updates, so the
+existing encoding/range/sum gates and Stage-36 omission safeguard remain.
+There is no fallback to separate output reads or guessed sign correction.
+Offline coverage includes an independent full-size wire oracle, the captured
+negative payload, sign transitions across polls, ignored intervening words,
+fragmented responses with heartbeats, retired request/reply rejection, exact
+read budgets, malformed packets and preservation of validated battery data.

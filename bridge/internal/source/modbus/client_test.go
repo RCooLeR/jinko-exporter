@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -31,8 +32,7 @@ func TestClientFetchUsesOnlyLiveVerifiedReads(t *testing.T) {
 		makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 		makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 		makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-		makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-		makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+		makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 		makeReadResponse(t, pvInputRead, livePVInputWords()),
 		makeReadResponse(t, inverterTemperatureRead, liveInverterTemperatureWords()),
 		makeReadResponse(t, batteryTemperatureRead, []uint16{1280}),
@@ -57,8 +57,7 @@ func TestClientFetchUsesOnlyLiveVerifiedReads(t *testing.T) {
 		makeReadResponse(t, gridVoltageRead, []uint16{2505, 2412, 2369}),
 		makeReadResponse(t, gridPowerLowRead, exportGridPowerLowWords()),
 		makeReadResponse(t, gridPowerHighRead, []uint16{0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}),
-		makeReadResponse(t, outputScalarRead, nightOutputScalarWords()),
-		makeReadResponse(t, outputPowerHighRead, nightOutputPowerHighWords()),
+		makeReadResponse(t, outputBlockRead, outputBlockWords(nightOutputScalarWords(), nightOutputPowerHighWords())),
 		makeReadResponse(t, pvInputRead, nightPVInputWords()),
 		makeReadResponse(t, inverterTemperatureRead, nightInverterTemperatureWords()),
 		makeReadResponse(t, batteryTemperatureRead, []uint16{1281}),
@@ -116,11 +115,11 @@ func TestClientFetchUsesOnlyLiveVerifiedReads(t *testing.T) {
 	if firstDeadline.IsZero() {
 		t.Fatal("first Fetch connection deadline is zero")
 	}
-	if got := len(dialer.connection(0).writes); got != 28 {
-		t.Fatalf("first Fetch writes = %d, want 28", got)
+	if got := len(dialer.connection(0).writes); got != 27 {
+		t.Fatalf("first Fetch writes = %d, want 27", got)
 	}
-	if got := dialer.responseCount(); got != 28 {
-		t.Fatalf("first Fetch responses consumed = %d, want 28", got)
+	if got := dialer.responseCount(); got != 27 {
+		t.Fatalf("first Fetch responses consumed = %d, want 27", got)
 	}
 
 	second, err := client.Fetch(context.Background())
@@ -158,22 +157,22 @@ func TestClientFetchUsesOnlyLiveVerifiedReads(t *testing.T) {
 	if secondDeadline.IsZero() || secondDeadline.Before(firstDeadline) {
 		t.Fatalf("second Fetch deadline = %s, want a non-regressing deadline relative to %s", secondDeadline, firstDeadline)
 	}
-	if got := len(dialer.connection(1).writes); got != 26 {
-		t.Fatalf("second Fetch writes = %d, want 26 (profile gates cached; generator mode uncached)", got)
+	if got := len(dialer.connection(1).writes); got != 25 {
+		t.Fatalf("second Fetch writes = %d, want 25 (profile gates cached; generator mode uncached)", got)
 	}
-	if got := dialer.responseCount(); got != 54 {
-		t.Fatalf("total responses consumed = %d, want 54", got)
+	if got := dialer.responseCount(); got != 52 {
+		t.Fatalf("total responses consumed = %d, want 52", got)
 	}
 
 	expectedReads := []readID{
 		deviceTypeRead, capabilityRead,
 		generatorPortModeRead, generatorEnergyRead, generatorElectricalRead,
-		loadVoltageRead, upsPowerHighRead, directLoadPowerLowRead, loadFrequencyRead, gridVoltageRead, gridPowerLowRead, gridPowerHighRead, outputScalarRead, outputPowerHighRead, pvInputRead, inverterTemperatureRead,
+		loadVoltageRead, upsPowerHighRead, directLoadPowerLowRead, loadFrequencyRead, gridVoltageRead, gridPowerLowRead, gridPowerHighRead, outputBlockRead, pvInputRead, inverterTemperatureRead,
 		batteryTemperatureRead, batteryVoltageSOCRead, batteryFlowRead, bmsMirrorsRead, energyRead, relayStatusRead, warningFaultRead, runStateRead, gridFrequencyCurrentRead,
 		externalCTPowerHighRead,
 		internalGridPowerLowRead, internalGridPowerHighRead,
 		generatorPortModeRead, generatorEnergyRead, generatorElectricalRead,
-		loadVoltageRead, upsPowerHighRead, directLoadPowerLowRead, loadFrequencyRead, gridVoltageRead, gridPowerLowRead, gridPowerHighRead, outputScalarRead, outputPowerHighRead, pvInputRead, inverterTemperatureRead,
+		loadVoltageRead, upsPowerHighRead, directLoadPowerLowRead, loadFrequencyRead, gridVoltageRead, gridPowerLowRead, gridPowerHighRead, outputBlockRead, pvInputRead, inverterTemperatureRead,
 		batteryTemperatureRead, batteryVoltageSOCRead, batteryFlowRead, bmsMirrorsRead, energyRead, relayStatusRead, warningFaultRead, runStateRead, gridFrequencyCurrentRead,
 		externalCTPowerHighRead,
 		internalGridPowerLowRead, internalGridPowerHighRead,
@@ -181,9 +180,9 @@ func TestClientFetchUsesOnlyLiveVerifiedReads(t *testing.T) {
 	for index, id := range expectedReads {
 		connIndex := 0
 		writeIndex := index
-		if index >= 28 {
+		if index >= 27 {
 			connIndex = 1
-			writeIndex = index - 28
+			writeIndex = index - 27
 		}
 		conn := dialer.connection(connIndex)
 		want, err := buildReadRequest(testLoggerSerial, modbusUnitID, id)
@@ -213,8 +212,7 @@ func TestClientFetchAcceptsTwentyKilowattJKSFamilyMemberEndToEnd(t *testing.T) {
 		makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 		makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 		makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-		makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-		makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+		makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 		makeReadResponse(t, pvInputRead, livePVInputWords()),
 		makeReadResponse(t, inverterTemperatureRead, liveInverterTemperatureWords()),
 		makeReadResponse(t, batteryTemperatureRead, []uint16{1280}),
@@ -267,7 +265,7 @@ func TestClientFetchAcceptsTwentyKilowattJKSFamilyMemberEndToEnd(t *testing.T) {
 	expectedReads := []readID{
 		deviceTypeRead, capabilityRead,
 		generatorPortModeRead, generatorEnergyRead, generatorElectricalRead,
-		loadVoltageRead, upsPowerHighRead, directLoadPowerLowRead, loadFrequencyRead, gridVoltageRead, gridPowerLowRead, gridPowerHighRead, outputScalarRead, outputPowerHighRead, pvInputRead, inverterTemperatureRead,
+		loadVoltageRead, upsPowerHighRead, directLoadPowerLowRead, loadFrequencyRead, gridVoltageRead, gridPowerLowRead, gridPowerHighRead, outputBlockRead, pvInputRead, inverterTemperatureRead,
 		batteryTemperatureRead, batteryVoltageSOCRead, batteryFlowRead, bmsMirrorsRead, energyRead, relayStatusRead, warningFaultRead, runStateRead, gridFrequencyCurrentRead,
 		externalCTPowerHighRead,
 		internalGridPowerLowRead, internalGridPowerHighRead,
@@ -306,8 +304,7 @@ func TestClientFetchCapabilityMismatchStopsAndDoesNotCacheDeviceCanary(t *testin
 		makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 		makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 		makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-		makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-		makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+		makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 		makeReadResponse(t, pvInputRead, livePVInputWords()),
 		makeReadResponse(t, inverterTemperatureRead, liveInverterTemperatureWords()),
 		makeReadResponse(t, batteryTemperatureRead, []uint16{1280}),
@@ -345,8 +342,8 @@ func TestClientFetchCapabilityMismatchStopsAndDoesNotCacheDeviceCanary(t *testin
 	if got := dialer.connectionCount(); got != 2 {
 		t.Fatalf("total connections = %d, want 2 (both gates rerun on the second session)", got)
 	}
-	if got := len(dialer.connection(1).writes); got != 28 {
-		t.Fatalf("second Fetch writes = %d, want 28", got)
+	if got := len(dialer.connection(1).writes); got != 27 {
+		t.Fatalf("second Fetch writes = %d, want 27", got)
 	}
 }
 
@@ -367,121 +364,118 @@ func TestClientFetchWrongCanaryStopsBeforeTelemetry(t *testing.T) {
 	}
 }
 
-func TestClientFetchRejectsGeneratorOutsideExactZeroDomainWithoutPartialSnapshot(t *testing.T) {
+func TestClientFetchOmitsUnvalidatedGeneratorAndRecovers(t *testing.T) {
 	tests := []struct {
-		name       string
-		responses  func(*testing.T) [][]byte
-		wantError  string
-		wantWrites int
+		name  string
+		index int
+		read  readID
+		words []uint16
 	}{
-		{
-			name: "port mode",
-			responses: func(t *testing.T) [][]byte {
-				return [][]byte{
-					makeReadResponse(t, deviceTypeRead, []uint16{0x0006}),
-					makeReadResponse(t, capabilityRead, []uint16{0xD4C0, 0x0001, 0x0203}),
-					makeReadResponse(t, generatorPortModeRead, []uint16{1}),
-				}
-			},
-			wantError:  "register 133",
-			wantWrites: 3,
-		},
-		{
-			name: "energy and runtime",
-			responses: func(t *testing.T) [][]byte {
-				return [][]byte{
-					makeReadResponse(t, deviceTypeRead, []uint16{0x0006}),
-					makeReadResponse(t, capabilityRead, []uint16{0xD4C0, 0x0001, 0x0203}),
-					makeReadResponse(t, generatorPortModeRead, []uint16{0}),
-					makeReadResponse(t, generatorEnergyRead, []uint16{0, 0, 1, 0}),
-				}
-			},
-			wantError:  "register 538",
-			wantWrites: 4,
-		},
-		{
-			name: "voltage and power",
-			responses: func(t *testing.T) [][]byte {
-				values := make([]uint16, 11)
-				values[10] = 1
-				return [][]byte{
-					makeReadResponse(t, deviceTypeRead, []uint16{0x0006}),
-					makeReadResponse(t, capabilityRead, []uint16{0xD4C0, 0x0001, 0x0203}),
-					makeReadResponse(t, generatorPortModeRead, []uint16{0}),
-					makeReadResponse(t, generatorEnergyRead, make([]uint16, 4)),
-					makeReadResponse(t, generatorElectricalRead, values),
-				}
-			},
-			wantError:  "register 671",
-			wantWrites: 5,
-		},
+		{name: "port mode", index: 2, read: generatorPortModeRead, words: []uint16{1}},
+		{name: "energy low word", index: 3, read: generatorEnergyRead, words: []uint16{0, 0, 1, 0}},
+		{name: "reported register 539", index: 3, read: generatorEnergyRead, words: []uint16{0, 0, 0, 9}},
+		{name: "electrical", index: 4, read: generatorElectricalRead, words: []uint16{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dialer := &scriptedDialer{responses: tt.responses(t)}
+			baseline := baselineMetadataTestResponses(t)
+			unvalidated := baselineMetadataTestResponses(t)
+			unvalidated[tt.index] = makeReadResponse(t, tt.read, tt.words)
+			responses := append(baseline, unvalidated[2:]...)
+			responses = append(responses, baselineMetadataTestResponses(t)[2:]...)
+			dialer := &scriptedDialer{responses: responses}
 			client, err := newClient(testModbusConfig(), dialer.DialContext)
 			if err != nil {
 				t.Fatal(err)
 			}
-			snapshot, err := client.Fetch(context.Background())
-			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("snapshot/error = %#v/%v, want %q", snapshot, err, tt.wantError)
+			var snapshots []*model.Snapshot
+			for fetch := range 3 {
+				snapshot, err := client.Fetch(context.Background())
+				if err != nil || snapshot == nil {
+					t.Fatalf("Fetch %d snapshot/error = %#v/%v", fetch, snapshot, err)
+				}
+				snapshots = append(snapshots, snapshot)
+				wantWrites := 25
+				if fetch == 0 {
+					wantWrites = 27
+				}
+				if got := len(dialer.connection(fetch).writes); got != wantWrites {
+					t.Fatalf("Fetch %d writes = %d, want %d", fetch, got, wantWrites)
+				}
+				if got := dialer.connection(fetch).closeCount; got != 1 {
+					t.Fatalf("Fetch %d connection closes = %d, want 1", fetch, got)
+				}
 			}
-			if snapshot != nil || dialer.connectionCount() != 1 || dialer.attemptCount() != 1 {
-				t.Fatalf("snapshot/connections/attempts = %#v/%d/%d, want nil/1/1", snapshot, dialer.connectionCount(), dialer.attemptCount())
+			var wantCore []model.Metric
+			for _, metric := range snapshots[0].Metrics {
+				if metric.Group != "generator" {
+					wantCore = append(wantCore, metric)
+				}
 			}
-			if writes := len(dialer.connection(0).writes); writes != tt.wantWrites {
-				t.Fatalf("writes = %d, want %d", writes, tt.wantWrites)
+			if len(wantCore) != 74 || !reflect.DeepEqual(snapshots[1].Metrics, wantCore) {
+				t.Fatal("unvalidated generator must omit all eleven generator metrics and preserve every other metric")
 			}
-			if closes := dialer.connection(0).closeCount; closes != 1 {
-				t.Fatalf("connection closes = %d, want 1", closes)
+			if !reflect.DeepEqual(snapshots[2].Metrics, snapshots[0].Metrics) {
+				t.Fatal("generator metrics did not recover when all words returned to the verified zero domain")
+			}
+			if dialer.connectionCount() != 3 || dialer.attemptCount() != 3 {
+				t.Fatal("generator omission added a retry or reconnect")
 			}
 		})
 	}
 }
 
-func TestClientFetchRejectsOutputPowerOutsideSafeSignedDomainWithoutPartialSnapshot(t *testing.T) {
+func TestClientFetchStillRejectsMalformedGeneratorResponses(t *testing.T) {
+	responses := baselineMetadataTestResponses(t)
+	responses[2] = makeReadResponse(t, generatorPortModeRead, []uint16{1})
+	responses[3][len(responses[3])-2] ^= 0x01 // corrupt the V5 checksum
+	dialer := &scriptedDialer{responses: responses}
+	client, err := newClient(testModbusConfig(), dialer.DialContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := client.Fetch(context.Background())
+	if err == nil || snapshot != nil {
+		t.Fatalf("malformed response snapshot/error = %#v/%v, want nil/error", snapshot, err)
+	}
+	if dialer.attemptCount() != 1 || len(dialer.connection(0).writes) != 4 {
+		t.Fatal("malformed response must stop the fixed plan without retry")
+	}
+}
+
+func TestClientFetchRejectsInvalidOutputPowerResponsesWithoutPartialSnapshot(t *testing.T) {
 	tests := []struct {
 		name      string
 		responses func(*testing.T) [][]byte
 		wantError string
 	}{
 		{
-			name: "high-word read exception",
+			name: "output block read exception",
 			responses: func(t *testing.T) [][]byte {
-				responses := responsesThroughOutputScalar(t, liveOutputScalarWords())
-				return append(responses, makeExceptionResponse(t, outputPowerHighRead, 0x02))
+				responses := responsesThroughOutputBlock(t, liveOutputScalarWords())
+				responses[len(responses)-1] = makeExceptionResponse(t, outputBlockRead, 0x02)
+				return responses
 			},
-			wantError: "read output power high words",
+			wantError: "read output scalars and powers",
 		},
 		{
-			name: "torn positive low with negative high word",
+			name: "unsupported positive high word",
 			responses: func(t *testing.T) [][]byte {
-				responses := responsesThroughOutputScalar(t, liveOutputScalarWords())
-				return append(responses, makeReadResponse(t, outputPowerHighRead, []uint16{0, 0xFFFF, 0, 0, 0}))
+				responses := responsesThroughOutputBlock(t, liveOutputScalarWords())
+				responses[len(responses)-1] = makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), []uint16{0, 1, 0, 0, 0}))
+				return responses
 			},
-			wantError: "registers 634/692",
+			wantError: "high word register 692",
 		},
 		{
-			name: "torn negative to zero crossing",
+			name: "unsupported negative high word",
 			responses: func(t *testing.T) [][]byte {
-				words := liveOutputScalarWords()
-				copy(words[6:10], []uint16{65436, 20, 30, 65486})
-				responses := responsesThroughOutputScalar(t, words)
-				return append(responses, makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()))
+				responses := responsesThroughOutputBlock(t, liveOutputScalarWords())
+				responses[len(responses)-1] = makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), []uint16{0, 0, 0xFFFE, 0, 0}))
+				return responses
 			},
-			wantError: "registers 633/691",
-		},
-		{
-			name: "phase sum mismatch",
-			responses: func(t *testing.T) [][]byte {
-				words := liveOutputScalarWords()
-				words[9]++
-				responses := responsesThroughOutputScalar(t, words)
-				return append(responses, makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()))
-			},
-			wantError: "phase sum",
+			wantError: "high word register 693",
 		},
 	}
 
@@ -499,8 +493,8 @@ func TestClientFetchRejectsOutputPowerOutsideSafeSignedDomainWithoutPartialSnaps
 			if snapshot != nil || dialer.connectionCount() != 1 || dialer.attemptCount() != 1 {
 				t.Fatalf("snapshot/connections/attempts = %#v/%d/%d, want nil/1/1", snapshot, dialer.connectionCount(), dialer.attemptCount())
 			}
-			if writes := len(dialer.connection(0).writes); writes != 14 {
-				t.Fatalf("writes = %d, want exactly 14 through the paired output reads", writes)
+			if writes := len(dialer.connection(0).writes); writes != 13 {
+				t.Fatalf("writes = %d, want exactly 13 through the output block", writes)
 			}
 			if dialer.connection(0).closeCount != 1 {
 				t.Fatalf("connection closes = %d, want 1", dialer.connection(0).closeCount)
@@ -583,8 +577,7 @@ func TestClientFetchWarningFaultFailureReturnsNoPartialSnapshotAndDoesNotRetry(t
 		makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 		makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 		makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-		makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-		makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+		makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 		makeReadResponse(t, pvInputRead, livePVInputWords()),
 		makeReadResponse(t, inverterTemperatureRead, liveInverterTemperatureWords()),
 		makeReadResponse(t, batteryTemperatureRead, []uint16{1280}),
@@ -607,8 +600,8 @@ func TestClientFetchWarningFaultFailureReturnsNoPartialSnapshotAndDoesNotRetry(t
 	if snapshot != nil || dialer.connectionCount() != 1 || dialer.attemptCount() != 1 {
 		t.Fatalf("snapshot/connections/attempts = %#v/%d/%d, want nil/1/1", snapshot, dialer.connectionCount(), dialer.attemptCount())
 	}
-	if writes := len(dialer.connection(0).writes); writes != 23 {
-		t.Fatalf("writes = %d, want exactly 23", writes)
+	if writes := len(dialer.connection(0).writes); writes != 22 {
+		t.Fatalf("writes = %d, want exactly 22", writes)
 	}
 }
 
@@ -650,8 +643,8 @@ func TestClientFetchRelayStatusFailureReturnsNoPartialSnapshotAndDoesNotRetry(t 
 			if snapshot != nil || dialer.connectionCount() != 1 || dialer.attemptCount() != 1 {
 				t.Fatalf("snapshot/connections/attempts = %#v/%d/%d, want nil/1/1", snapshot, dialer.connectionCount(), dialer.attemptCount())
 			}
-			if writes := len(dialer.connection(0).writes); writes != 22 {
-				t.Fatalf("writes = %d, want exactly 22 through the relay-status read", writes)
+			if writes := len(dialer.connection(0).writes); writes != 21 {
+				t.Fatalf("writes = %d, want exactly 21 through the relay-status read", writes)
 			}
 			if closes := dialer.connection(0).closeCount; closes != 1 {
 				t.Fatalf("connection closes = %d, want 1", closes)
@@ -674,8 +667,7 @@ func TestClientFetchRunStateFailureReturnsNoPartialSnapshotAndDoesNotRetry(t *te
 		makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 		makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 		makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-		makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-		makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+		makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 		makeReadResponse(t, pvInputRead, livePVInputWords()),
 		makeReadResponse(t, inverterTemperatureRead, liveInverterTemperatureWords()),
 		makeReadResponse(t, batteryTemperatureRead, []uint16{1280}),
@@ -699,8 +691,8 @@ func TestClientFetchRunStateFailureReturnsNoPartialSnapshotAndDoesNotRetry(t *te
 	if snapshot != nil || dialer.connectionCount() != 1 || dialer.attemptCount() != 1 {
 		t.Fatalf("snapshot/connections/attempts = %#v/%d/%d, want nil/1/1", snapshot, dialer.connectionCount(), dialer.attemptCount())
 	}
-	if writes := len(dialer.connection(0).writes); writes != 24 {
-		t.Fatalf("writes = %d, want exactly 24", writes)
+	if writes := len(dialer.connection(0).writes); writes != 23 {
+		t.Fatalf("writes = %d, want exactly 23", writes)
 	}
 }
 
@@ -718,8 +710,7 @@ func TestClientFetchGridFrequencyCurrentFailureReturnsNoPartialSnapshotAndDoesNo
 		makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 		makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 		makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-		makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-		makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+		makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 		makeReadResponse(t, pvInputRead, livePVInputWords()),
 		makeReadResponse(t, inverterTemperatureRead, liveInverterTemperatureWords()),
 		makeReadResponse(t, batteryTemperatureRead, []uint16{1280}),
@@ -744,8 +735,8 @@ func TestClientFetchGridFrequencyCurrentFailureReturnsNoPartialSnapshotAndDoesNo
 	if snapshot != nil || dialer.connectionCount() != 1 || dialer.attemptCount() != 1 {
 		t.Fatalf("snapshot/connections/attempts = %#v/%d/%d, want nil/1/1", snapshot, dialer.connectionCount(), dialer.attemptCount())
 	}
-	if writes := len(dialer.connection(0).writes); writes != 25 {
-		t.Fatalf("writes = %d, want exactly 25", writes)
+	if writes := len(dialer.connection(0).writes); writes != 24 {
+		t.Fatalf("writes = %d, want exactly 24", writes)
 	}
 }
 
@@ -896,12 +887,11 @@ func TestClientFetchRangeFailureStopsWithoutPartialOrExtraDial(t *testing.T) {
 					makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 					makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 					makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-					makeReadResponse(t, outputScalarRead, invalidOutput),
-					makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+					makeReadResponse(t, outputBlockRead, outputBlockWords(invalidOutput, liveOutputPowerHighWords())),
 				}
 			},
 			wantError:  "output voltage",
-			wantWrites: 14,
+			wantWrites: 13,
 		},
 		{
 			name: "PV extra channel",
@@ -921,13 +911,12 @@ func TestClientFetchRangeFailureStopsWithoutPartialOrExtraDial(t *testing.T) {
 					makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 					makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 					makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-					makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-					makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+					makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 					makeReadResponse(t, pvInputRead, invalid),
 				}
 			},
 			wantError:  "non-zero PV3/PV4",
-			wantWrites: 15,
+			wantWrites: 14,
 		},
 		{
 			name: "DC temperature",
@@ -945,14 +934,13 @@ func TestClientFetchRangeFailureStopsWithoutPartialOrExtraDial(t *testing.T) {
 					makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 					makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 					makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-					makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-					makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+					makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 					makeReadResponse(t, pvInputRead, livePVInputWords()),
 					makeReadResponse(t, inverterTemperatureRead, []uint16{2001, 1440}),
 				}
 			},
 			wantError:  "DC temperature",
-			wantWrites: 16,
+			wantWrites: 15,
 		},
 		{
 			name: "temperature",
@@ -970,15 +958,14 @@ func TestClientFetchRangeFailureStopsWithoutPartialOrExtraDial(t *testing.T) {
 					makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 					makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 					makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-					makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-					makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+					makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 					makeReadResponse(t, pvInputRead, livePVInputWords()),
 					makeReadResponse(t, inverterTemperatureRead, liveInverterTemperatureWords()),
 					makeReadResponse(t, batteryTemperatureRead, []uint16{2001}),
 				}
 			},
 			wantError:  "battery temperature",
-			wantWrites: 17,
+			wantWrites: 16,
 		},
 		{
 			name: "SOC",
@@ -996,8 +983,7 @@ func TestClientFetchRangeFailureStopsWithoutPartialOrExtraDial(t *testing.T) {
 					makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 					makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 					makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-					makeReadResponse(t, outputScalarRead, liveOutputScalarWords()),
-					makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
+					makeReadResponse(t, outputBlockRead, outputBlockWords(liveOutputScalarWords(), liveOutputPowerHighWords())),
 					makeReadResponse(t, pvInputRead, livePVInputWords()),
 					makeReadResponse(t, inverterTemperatureRead, liveInverterTemperatureWords()),
 					makeReadResponse(t, batteryTemperatureRead, []uint16{1280}),
@@ -1005,7 +991,7 @@ func TestClientFetchRangeFailureStopsWithoutPartialOrExtraDial(t *testing.T) {
 				}
 			},
 			wantError:  "SOC",
-			wantWrites: 18,
+			wantWrites: 17,
 		},
 	}
 
@@ -1139,8 +1125,8 @@ func assertSnapshot(t *testing.T, snapshot *model.Snapshot, want map[string]floa
 	if len(snapshot.Metrics) != len(want) {
 		t.Fatalf("metrics = %d, want %d", len(snapshot.Metrics), len(want))
 	}
-	if len(snapshot.Metrics) != 97 {
-		t.Fatalf("metrics = %d, want exact 97-key Modbus surface", len(snapshot.Metrics))
+	if len(snapshot.Metrics) != 85 {
+		t.Fatalf("metrics = %d, want exact 85-key Modbus surface", len(snapshot.Metrics))
 	}
 	wantAlertNames := map[string]string{
 		"DEYE_MODBUS_R553_WARNING_WORD_1_RAW": "Deye Inverter Warning Word 1 (Raw U16)",
@@ -1411,13 +1397,6 @@ func expectedSnapshotMetrics(
 	result["JINKO_MODBUS_R613_EXTERNAL_CT_L1_CURRENT"] = externalCT.currentsA[0]
 	result["JINKO_MODBUS_R614_EXTERNAL_CT_L2_CURRENT"] = externalCT.currentsA[1]
 	result["JINKO_MODBUS_R615_EXTERNAL_CT_L3_CURRENT"] = externalCT.currentsA[2]
-	decoded, err := decodeEnergyMetrics(energy)
-	if err != nil {
-		panic(err)
-	}
-	for _, metric := range decoded {
-		result[metric.key] = metric.value
-	}
 	for _, metric := range modbusWarningFaultMetrics(warningFaultWords) {
 		result[metric.Key] = metric.Value
 	}
@@ -1499,7 +1478,7 @@ func liveOutputScalarWords() []uint16 {
 	}
 }
 
-func responsesThroughOutputScalar(t *testing.T, outputWords []uint16) [][]byte {
+func responsesThroughOutputBlock(t *testing.T, outputWords []uint16) [][]byte {
 	t.Helper()
 	return [][]byte{
 		makeReadResponse(t, deviceTypeRead, []uint16{0x0006}),
@@ -1514,15 +1493,14 @@ func responsesThroughOutputScalar(t *testing.T, outputWords []uint16) [][]byte {
 		makeReadResponse(t, gridVoltageRead, []uint16{2504, 2411, 2368}),
 		makeReadResponse(t, gridPowerLowRead, importGridPowerLowWords()),
 		makeReadResponse(t, gridPowerHighRead, []uint16{0, 0, 0, 0}),
-		makeReadResponse(t, outputScalarRead, outputWords),
+		makeReadResponse(t, outputBlockRead, outputBlockWords(outputWords, liveOutputPowerHighWords())),
 	}
 }
 
 func responsesThroughEnergy(t *testing.T) [][]byte {
 	t.Helper()
-	responses := responsesThroughOutputScalar(t, liveOutputScalarWords())
+	responses := responsesThroughOutputBlock(t, liveOutputScalarWords())
 	return append(responses,
-		makeReadResponse(t, outputPowerHighRead, liveOutputPowerHighWords()),
 		makeReadResponse(t, pvInputRead, livePVInputWords()),
 		makeReadResponse(t, inverterTemperatureRead, liveInverterTemperatureWords()),
 		makeReadResponse(t, batteryTemperatureRead, []uint16{1280}),
@@ -1623,4 +1601,11 @@ func (dialer *scriptedDialer) connection(index int) *memoryConn {
 	dialer.mu.Lock()
 	defer dialer.mu.Unlock()
 	return dialer.conns[index]
+}
+
+func outputBlockWords(low, high []uint16) []uint16 {
+	words := make([]uint16, 69)
+	copy(words[:12], low)
+	copy(words[64:], high)
+	return words
 }

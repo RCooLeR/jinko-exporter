@@ -157,16 +157,10 @@ func TestBuildReadRequestGoldenFrames(t *testing.T) {
 			wantSHA256: "c0e5ee9eea15964cf9e44add9fab5853f37c601dce608a94ef328e798b91b958",
 		},
 		{
-			name:       "output scalar block",
-			id:         outputScalarRead,
-			wantHex:    "a5170010450e007856341202000000000000000000000000000001030273000cb5ac7615",
-			wantSHA256: "8dcf382889cba089aa929b58610917d3709effb94f118737e34202c005133d20",
-		},
-		{
-			name:       "output power high words",
-			id:         outputPowerHighRead,
-			wantHex:    "a5170010450f0078563412020000000000000000000000000000010302b3000575965a15",
-			wantSHA256: "667ee1799c7734fb9ea8f2b3a2b9f470c3a0167e3bb7ab277cfe62add6e944d3",
+			name:       "coherent output block",
+			id:         outputBlockRead,
+			wantHex:    "a517001045240078563412020000000000000000000000000000010302730045745a3215",
+			wantSHA256: "8ef9e930d42c9512564f11aa111cf1a59db7eb32bf6337b29153173b65e4acec",
 		},
 		{
 			name:       "PV input block",
@@ -396,14 +390,6 @@ func TestParseIndependentSanitizedPromotedResponseFixtures(t *testing.T) {
 			wantSHA256: "0f6bb5d881ad20e48982ac550a862a5c2a297678250f63e420df59382b4f690f",
 		},
 		{
-			name: "output scalar block", id: outputScalarRead,
-			frameHex: "a52b0010150e5778563412020100000000000000000000000001031809550969093a017c017c01cc036f037304440b260b261383844bb915",
-			want: []uint16{
-				0x0955, 0x0969, 0x093A, 0x017C, 0x017C, 0x01CC,
-				0x036F, 0x0373, 0x0444, 0x0B26, 0x0B26, 0x1383,
-			},
-		},
-		{
 			// Retained 2026-10-07 low/high payloads, with a synthetic logger
 			// identity and zeroed metadata. The signed fixture is synthetic,
 			// not evidence of a negative internal-grid live capture.
@@ -423,17 +409,6 @@ func TestParseIndependentSanitizedPromotedResponseFixtures(t *testing.T) {
 			frameHex:   "a51b0010151c00785634120201000000000000000000000000010308ffff0000ffffffffd4489515",
 			want:       []uint16{0xFFFF, 0, 0xFFFF, 0xFFFF},
 			wantSHA256: "a713013b7519ff7b56510eaa094abfcfaf10a322175c7531fdd41bad9dec50f6",
-		},
-		{
-			// The signed mix is synthetic and logger identity is sanitized. A
-			// production log independently observed R691=0xFFFF, but did not retain
-			// the remaining words, so this fixture is a protocol boundary oracle,
-			// not a claimed live magnitude capture.
-			name:       "output power signed high words",
-			id:         outputPowerHighRead,
-			frameHex:   "a51d0010150f4b78563412020100000000000000000000000001030affffffff00000000ffff150ada15",
-			want:       []uint16{0xFFFF, 0xFFFF, 0, 0, 0xFFFF},
-			wantSHA256: "c7f948fb86ca8dda4365843fc9840bf705574e599056b6dbf91f4b4f4bd420b2",
 		},
 		{
 			name: "PV input block", id: pvInputRead,
@@ -522,8 +497,6 @@ func TestParseIndependentSanitizedPromotedExceptionFixtures(t *testing.T) {
 		{id: energyRead, frameHex: "a5130010150857785634120201000000000000000000000000018302c0f1e515"},
 		{id: gridPowerLowRead, frameHex: "a5130010150c57785634120201000000000000000000000000018302c0f1e915"},
 		{id: gridPowerHighRead, frameHex: "a5130010150d57785634120201000000000000000000000000018302c0f1ea15"},
-		{id: outputScalarRead, frameHex: "a5130010150e57785634120201000000000000000000000000018302c0f1eb15"},
-		{id: outputPowerHighRead, frameHex: "a5130010150f57785634120201000000000000000000000000018302c0f1ec15"},
 		{id: loadVoltageRead, frameHex: "a5130010151057785634120201000000000000000000000000018302c0f1ed15"},
 		{id: upsPowerHighRead, frameHex: "a5130010151e00785634120201000000000000000000000000018302c0f1a415", wantSHA256: "b0f46d4e7523f0b76fe55d1a58b07305f71cadb1f88c72f9abb86ef4643a342b"},
 		{id: directLoadPowerLowRead, frameHex: "a5130010151200785634120201000000000000000000000000018302c0f19815", wantSHA256: "9014c5904584b0439103e3f04910a934d7dd33d0e313b569c60ab6de1f72840c"},

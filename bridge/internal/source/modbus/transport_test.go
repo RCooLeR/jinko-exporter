@@ -147,7 +147,7 @@ func TestFetchReadPlansAreExactAndUseUniqueSequences(t *testing.T) {
 		deviceTypeRead, capabilityRead,
 		generatorPortModeRead, generatorEnergyRead, generatorElectricalRead,
 		loadVoltageRead, upsPowerHighRead, directLoadPowerLowRead, loadFrequencyRead,
-		gridVoltageRead, gridPowerLowRead, gridPowerHighRead, outputScalarRead, outputPowerHighRead,
+		gridVoltageRead, gridPowerLowRead, gridPowerHighRead, outputBlockRead,
 		pvInputRead, inverterTemperatureRead, batteryTemperatureRead,
 		batteryVoltageSOCRead, batteryFlowRead, bmsMirrorsRead, energyRead, relayStatusRead, warningFaultRead,
 		runStateRead, gridFrequencyCurrentRead, externalCTPowerHighRead,
@@ -155,8 +155,8 @@ func TestFetchReadPlansAreExactAndUseUniqueSequences(t *testing.T) {
 	}
 	first := fetchReadPlan(true, false)
 	steady := fetchReadPlan(false, false)
-	if len(first) != 28 || len(steady) != 26 {
-		t.Fatalf("plan lengths = %d/%d, want 28/26", len(first), len(steady))
+	if len(first) != 27 || len(steady) != 25 {
+		t.Fatalf("plan lengths = %d/%d, want 27/25", len(first), len(steady))
 	}
 	for index, id := range wantFirst {
 		if first[index] != id {

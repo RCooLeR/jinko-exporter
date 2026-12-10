@@ -10,7 +10,11 @@ const (
 	v5RequestLength     = 36
 	v5RequestRTUOffset  = 26
 	v5ResponseRTUOffset = 25
-	maxV5FrameLength    = 128
+	// Largest allowlisted response: output registers 627-695 in one frame.
+	maxV5FrameLength  = v5ResponseRTUOffset + 5 + 69*2 + 2
+	v5HeartbeatLength = 14
+	// Heartbeats are asynchronous logger traffic, not another Modbus request.
+	maxV5HeartbeatsPerFetch = 4
 )
 
 func buildReadRequest(loggerSerial uint32, unit byte, id readID) ([]byte, error) {
@@ -153,6 +157,31 @@ func parseReadResponse(frame []byte, loggerSerial uint32, unit byte, id readID) 
 		values[index] = binary.BigEndian.Uint16(rtu[offset : offset+2])
 	}
 	return values, nil
+}
+
+// isV5Heartbeat accepts only the one-byte keepalive envelope documented in
+// https://github.com/jmccrohan/pysolarmanv5/issues/19. Its sequence belongs to
+// the logger, so it must not be matched against the outstanding FC03 request.
+func isV5Heartbeat(frame []byte, loggerSerial uint32) (bool, error) {
+	if len(frame) < 5 || frame[3] != 0x10 || frame[4] != 0x47 {
+		return false, nil
+	}
+	if len(frame) != v5HeartbeatLength || binary.LittleEndian.Uint16(frame[1:3]) != 1 {
+		return false, fmt.Errorf("unsupported V5 heartbeat length %d", len(frame))
+	}
+	if frame[0] != 0xA5 || frame[len(frame)-1] != 0x15 {
+		return false, errors.New("invalid V5 heartbeat markers")
+	}
+	if checksum8(frame[1:len(frame)-2]) != frame[len(frame)-2] {
+		return false, errors.New("invalid V5 heartbeat checksum")
+	}
+	if binary.LittleEndian.Uint32(frame[7:11]) != loggerSerial {
+		return false, errors.New("V5 heartbeat contains a different logger serial")
+	}
+	if frame[11] != 0 {
+		return false, fmt.Errorf("unsupported V5 heartbeat payload 0x%02X", frame[11])
+	}
+	return true, nil
 }
 
 func checksum8(data []byte) byte {

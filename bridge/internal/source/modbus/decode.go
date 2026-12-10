@@ -1,6 +1,7 @@
 package modbus
 
 import (
+	"errors"
 	"fmt"
 	"math"
 )
@@ -73,12 +74,31 @@ type pvInputs struct {
 	totalPowerW float64
 }
 
+var errGeneratorDomainUnvalidated = errors.New("generator telemetry is outside the live-verified zero domain")
+
+var errOutputPowerIncoherent = errors.New("output active power samples are incoherent")
+
+func decodeGeneratorZeroOnly(mode, energy, electrical []uint16) ([]metricValue, error) {
+	if err := decodeGeneratorPortModeZeroOnly(mode); err != nil {
+		return nil, err
+	}
+	energyMetrics, err := decodeGeneratorEnergyZeroOnly(energy)
+	if err != nil {
+		return nil, err
+	}
+	electricalMetrics, err := decodeGeneratorElectricalZeroOnly(electrical)
+	if err != nil {
+		return nil, err
+	}
+	return append(energyMetrics, electricalMetrics...), nil
+}
+
 func decodeGeneratorPortModeZeroOnly(values []uint16) error {
 	if err := requireWordCount("generator port-mode register 133", values, 1); err != nil {
 		return err
 	}
 	if values[0] != 0 {
-		return fmt.Errorf("generator port-mode register 133 is 0x%04X; only the live-verified zero domain is accepted", values[0])
+		return fmt.Errorf("%w: generator port-mode register 133 is 0x%04X", errGeneratorDomainUnvalidated, values[0])
 	}
 	return nil
 }
@@ -127,7 +147,7 @@ func decodeGeneratorElectricalZeroOnly(values []uint16) ([]metricValue, error) {
 func requireZeroGeneratorWords(values []uint16, startRegister uint16) error {
 	for index, value := range values {
 		if value != 0 {
-			return fmt.Errorf("generator register %d is 0x%04X; only the live-verified all-zero generator domain is accepted", int(startRegister)+index, value)
+			return fmt.Errorf("%w: generator register %d is 0x%04X", errGeneratorDomainUnvalidated, int(startRegister)+index, value)
 		}
 	}
 	return nil
@@ -406,22 +426,26 @@ func decodeOutputActivePowers(outputWords, highWords []uint16) ([4]float64, erro
 	}
 
 	// Registers 633-636 pair low-word-first with 691-694 as signed 32-bit
-	// values. The symmetric 0x7FFF envelope is deliberately narrower than the
-	// wire type: because the low and high blocks require separate reads, it
-	// makes a stale sign-extension word fail closed if the reads straddle zero.
+	// values. Both slices now come from one response. Retain the symmetric
+	// 0x7FFF envelope to reject inconsistent device-side sign extension; one
+	// FC03 response does not guarantee atomic firmware register updates.
 	// This is an encoding-coherence guard, not an inverter-rating limit.
 	labels := [...]string{"L1", "L2", "L3", "total"}
 	lowWords := outputWords[6:10]
 	result := [4]float64{}
 	rawValues := [4]int32{}
-	for index, low := range lowWords {
-		high := highWords[index]
+	// Validate every active high word before classifying a coherence failure:
+	// an earlier torn pair must not hide an unsupported encoding in a later one.
+	for index, high := range highWords[:4] {
 		if high != 0x0000 && high != 0xFFFF {
 			return [4]float64{}, fmt.Errorf("output active power %s high word register %d is 0x%04X; expected signed extension 0x0000 or 0xFFFF", labels[index], 691+index, high)
 		}
+	}
+	for index, low := range lowWords {
+		high := highWords[index]
 		raw := int32(uint32(low) | uint32(high)<<16)
 		if int64(raw) < -maximumOutputPowerCoherenceW || int64(raw) > maximumOutputPowerCoherenceW {
-			return [4]float64{}, fmt.Errorf("output active power %s registers %d/%d decode to %dW; safe signed coherence range is -%d..%dW", labels[index], 633+index, 691+index, raw, maximumOutputPowerCoherenceW, maximumOutputPowerCoherenceW)
+			return [4]float64{}, fmt.Errorf("%w: output active power %s registers %d/%d decode to %dW; safe signed coherence range is -%d..%dW", errOutputPowerIncoherent, labels[index], 633+index, 691+index, raw, maximumOutputPowerCoherenceW, maximumOutputPowerCoherenceW)
 		}
 		rawValues[index] = raw
 		result[index] = float64(raw)
@@ -429,7 +453,7 @@ func decodeOutputActivePowers(outputWords, highWords []uint16) ([4]float64, erro
 
 	phaseSum := int64(rawValues[0]) + int64(rawValues[1]) + int64(rawValues[2])
 	if phaseSum != int64(rawValues[3]) {
-		return [4]float64{}, fmt.Errorf("output active power signed phase sum %dW does not equal total %dW", phaseSum, rawValues[3])
+		return [4]float64{}, fmt.Errorf("%w: output active power signed phase sum %dW does not equal total %dW", errOutputPowerIncoherent, phaseSum, rawValues[3])
 	}
 
 	// R637/R695 are an unverified apparent-power candidate. They are read only
@@ -472,16 +496,19 @@ func decodeBatteryFlow(values []uint16) (powerW float64, currentA float64, err e
 	return float64(int16(values[0])) * 10, float64(int16(values[1])) / 100, nil
 }
 
-func decodeEnergyMetrics(values []uint16) ([]metricValue, error) {
+func decodeEnergyMetrics(values []uint16, divisor energyDivisor) ([]metricValue, error) {
 	if err := requireWordCount("energy registers 514-529", values, 16); err != nil {
 		return nil, err
 	}
+	if divisor != energyTenthsKWh && divisor != energyWholeKWh {
+		return nil, fmt.Errorf("unvalidated energy divisor %d", divisor)
+	}
 	u16 := func(index int) float64 {
-		return float64(values[index]) / 10
+		return float64(values[index]) / float64(divisor)
 	}
 	u32LowFirst := func(lowIndex int) float64 {
 		raw := uint32(values[lowIndex]) | uint32(values[lowIndex+1])<<16
-		return float64(raw) / 10
+		return float64(raw) / float64(divisor)
 	}
 	dailyPV := u16(15)
 	return []metricValue{

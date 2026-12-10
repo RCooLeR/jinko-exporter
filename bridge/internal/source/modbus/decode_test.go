@@ -1,6 +1,7 @@
 package modbus
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ func TestDecodeGeneratorZeroOnlyAcceptsExactLiveDomain(t *testing.T) {
 }
 
 func TestDecodeGeneratorZeroOnlyRejectsEveryNonzeroWord(t *testing.T) {
-	if err := decodeGeneratorPortModeZeroOnly([]uint16{1}); err == nil || !strings.Contains(err.Error(), "register 133") {
+	if err := decodeGeneratorPortModeZeroOnly([]uint16{1}); !errors.Is(err, errGeneratorDomainUnvalidated) || !strings.Contains(err.Error(), "register 133") {
 		t.Fatalf("nonzero generator mode error = %v", err)
 	}
 
@@ -75,7 +76,7 @@ func TestDecodeGeneratorZeroOnlyRejectsEveryNonzeroWord(t *testing.T) {
 				values := make([]uint16, tt.words)
 				values[index] = 1
 				err := tt.call(values)
-				if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("register %d", tt.start+index)) {
+				if !errors.Is(err, errGeneratorDomainUnvalidated) || !strings.Contains(err.Error(), fmt.Sprintf("register %d", tt.start+index)) {
 					t.Fatalf("error = %v, want exact nonzero-register rejection", err)
 				}
 			})
@@ -85,17 +86,17 @@ func TestDecodeGeneratorZeroOnlyRejectsEveryNonzeroWord(t *testing.T) {
 
 func TestDecodeGeneratorZeroOnlyRequiresExactWordCounts(t *testing.T) {
 	for _, words := range [][]uint16{nil, {0, 0}} {
-		if err := decodeGeneratorPortModeZeroOnly(words); err == nil {
+		if err := decodeGeneratorPortModeZeroOnly(words); err == nil || errors.Is(err, errGeneratorDomainUnvalidated) {
 			t.Fatalf("decodeGeneratorPortModeZeroOnly(%d words) accepted", len(words))
 		}
 	}
 	for _, words := range [][]uint16{make([]uint16, 3), make([]uint16, 5)} {
-		if _, err := decodeGeneratorEnergyZeroOnly(words); err == nil {
+		if _, err := decodeGeneratorEnergyZeroOnly(words); err == nil || errors.Is(err, errGeneratorDomainUnvalidated) {
 			t.Fatalf("decodeGeneratorEnergyZeroOnly(%d words) accepted", len(words))
 		}
 	}
 	for _, words := range [][]uint16{make([]uint16, 10), make([]uint16, 12)} {
-		if _, err := decodeGeneratorElectricalZeroOnly(words); err == nil {
+		if _, err := decodeGeneratorElectricalZeroOnly(words); err == nil || errors.Is(err, errGeneratorDomainUnvalidated) {
 			t.Fatalf("decodeGeneratorElectricalZeroOnly(%d words) accepted", len(words))
 		}
 	}
@@ -832,7 +833,7 @@ func TestDecodeOutputActivePowersFailsClosed(t *testing.T) {
 }
 
 func TestDecodeEnergyMetricsUsesLowWordFirstAndDuplicatesDailyPV(t *testing.T) {
-	metrics, err := decodeEnergyMetrics(liveEnergyWords())
+	metrics, err := decodeEnergyMetrics(liveEnergyWords(), energyTenthsKWh)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -856,7 +857,7 @@ func TestDecodeEnergyMetricsUsesLowWordFirstAndDuplicatesDailyPV(t *testing.T) {
 	if len(want) != 0 {
 		t.Fatalf("missing metrics: %#v", want)
 	}
-	if _, err := decodeEnergyMetrics(make([]uint16, 15)); err == nil {
+	if _, err := decodeEnergyMetrics(make([]uint16, 15), energyTenthsKWh); err == nil {
 		t.Fatal("15-word energy block accepted")
 	}
 }
@@ -933,5 +934,32 @@ func TestCanonicalMetricDelegatesToJinkoCanonicalization(t *testing.T) {
 				t.Fatalf("metric = %#v, want Jinko canonical %#v with group/unit %q/%q", got, want, tt.group, tt.unit)
 			}
 		})
+	}
+}
+
+func TestDecodeEnergyMetricsRejectsUnvalidatedDivisorAndPreservesHighWords(t *testing.T) {
+	for _, divisor := range []energyDivisor{0, 2, 100, 65535} {
+		if got, err := decodeEnergyMetrics(novemberEnergyWords(), divisor); err == nil || got != nil {
+			t.Fatalf("accepted divisor %d: %v / %v", divisor, got, err)
+		}
+	}
+	for _, divisor := range []energyDivisor{energyTenthsKWh, energyWholeKWh} {
+		words := make([]uint16, 16)
+		for i := range words {
+			words[i] = uint16(i + 1)
+		}
+		metrics, err := decodeEnergyMetrics(words, divisor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRaw := []uint32{1, 2, 3 | (4 << 16), 5 | (6 << 16), 7, 8, 9 | (10 << 16), 11 | (12 << 16), 13, 14 | (15 << 16), 16, 16}
+		if len(metrics) != len(wantRaw) {
+			t.Fatal("missing energy metrics")
+		}
+		for i, metric := range metrics {
+			if metric.value != float64(wantRaw[i])/float64(divisor) {
+				t.Fatalf("divisor %d %s = %v", divisor, metric.key, metric.value)
+			}
+		}
 	}
 }
