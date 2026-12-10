@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Equalizer" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#4DE0C7</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">#09141E</item>
+    </style>
+</resources>
