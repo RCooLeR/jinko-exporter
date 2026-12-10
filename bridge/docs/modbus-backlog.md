@@ -54,6 +54,13 @@ after all applicable gates pass:
 7. The collected-data contract, validation ledger, request counts, and metric
    counts are updated together with the implementation.
 
+Energy firmware compatibility is narrowly specified in validation Stage 34.
+Only the two recorded protocol/control/communication tuples select a scale;
+unrecognized or disabled metadata omits twelve energy metrics while other
+validated measurements remain available. The new firmware's independent,
+contemporaneous cloud/display comparison is still open. Do not generalize the
+rule to all `0105` protocol revisions or all firmware builds above a threshold.
+
 Do not use FC06/FC10, logger HTTP configuration endpoints, arbitrary register
 reads, broad adjacent ranges, discovery scans, concurrent pollers, or guessed
 aliases. Do not publish an unavailable measurement as zero. The existing
@@ -82,8 +89,8 @@ after fallback rather than invented or emitted with competing labels. Shelly
 
 Stage 31 validates the six raw metadata strings introduced in Stage 30 and
 enables their four cached reads by default. It also promotes five independent
-BMS mirrors (three new keys, two alias replacements). Counts are 32 first /
-26 subsequent, or 28 first / 26 subsequent with metadata explicitly disabled.
+BMS mirrors (three new keys, two alias replacements). Stage 37 combines the output low/high reads: current counts are 31 first /
+25 subsequent, or 27 first / 25 subsequent with metadata explicitly disabled.
 The BMS voltage scale follows the HV table and matching target/cloud readings;
 the LV table's different scale is not claimed to agree. The unresolved fields
 within that block remain ignored, not converted into guessed values.

@@ -374,6 +374,7 @@ Availability topic:
 Behavior:
 
 - Without Shelly, a successful inverter poll publishes `online` and a failed poll publishes `offline`.
+- Modbus energy units depend on recognized firmware metadata. Unknown firmware or `MODBUS_METADATA_ENABLED=false` omits the twelve energy metrics while other valid inverter entities remain available. Previously discovered missing energy values become null/unknown, rather than zero or a stale reading. Both supported firmware versions publish the same kWh units and entity IDs, so cards need no firmware-specific multiplier. See [Modbus configuration](./configuration.md#modbus-options).
 - With independent Shelly enabled, the shared availability is `online` when at least one stream has a successful latest poll. Inverter entities additionally require `up=true`; grid-load entities require `grid_load_up=true`. If both streams fail, global availability becomes `offline`.
 - An offline Solarman response or a cloud snapshot with an invalid/expired
   collection timestamp fails that source. If no priority source has valid data,

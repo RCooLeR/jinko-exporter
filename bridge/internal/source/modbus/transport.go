@@ -11,6 +11,8 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+
+	"github.com/rs/zerolog/log"
 )
 
 type dialContextFunc func(context.Context, string, string) (net.Conn, error)
@@ -31,6 +33,7 @@ type readSession struct {
 	plan         []readID
 	requests     [][]byte
 	next         int
+	heartbeats   int
 	failed       error
 	closeOnce    sync.Once
 	closeErr     error
@@ -114,7 +117,7 @@ func openReadSession(
 }
 
 func fetchReadPlan(includeProfileGates, includeMetadata bool) []readID {
-	plan := make([]readID, 0, 32)
+	plan := make([]readID, 0, 31)
 	if includeProfileGates {
 		plan = append(plan, deviceTypeRead, capabilityRead)
 		if includeMetadata {
@@ -132,8 +135,7 @@ func fetchReadPlan(includeProfileGates, includeMetadata bool) []readID {
 		gridVoltageRead,
 		gridPowerLowRead,
 		gridPowerHighRead,
-		outputScalarRead,
-		outputPowerHighRead,
+		outputBlockRead,
 		pvInputRead,
 		inverterTemperatureRead,
 		batteryTemperatureRead,
@@ -183,16 +185,40 @@ func (session *readSession) readApproved(id readID) ([]uint16, error) {
 		return nil, session.fail(session.contextualError(fmt.Errorf("approved FC03 request %d was short (%d/%d bytes)", id, written, len(approvedRequest))))
 	}
 
-	frame, err := readOneV5Frame(guarded)
+	values, err := session.readResponse(guarded, id)
 	if err != nil {
 		return nil, session.fail(session.contextualError(err))
 	}
-	values, err := parseReadResponse(frame, session.loggerSerial, session.unit, id)
-	if err != nil {
-		return nil, session.fail(err)
-	}
 	session.next++
 	return values, nil
+}
+
+func (session *readSession) readResponse(reader io.Reader, id readID) ([]uint16, error) {
+	for {
+		if err := session.ctx.Err(); err != nil {
+			return nil, err
+		}
+		frame, err := readOneV5Frame(reader)
+		if err != nil {
+			return nil, err
+		}
+		heartbeat, err := isV5Heartbeat(frame, session.loggerSerial)
+		if err != nil {
+			return nil, err
+		}
+		if !heartbeat {
+			return parseReadResponse(frame, session.loggerSerial, session.unit, id)
+		}
+		if session.heartbeats >= maxV5HeartbeatsPerFetch {
+			return nil, errors.New("V5 heartbeat limit exceeded for Modbus fetch")
+		}
+		session.heartbeats++
+		log.Info().Str("source", "modbus").Str("control", "0x4710").
+			Int("heartbeat_count", session.heartbeats).
+			Msg("received Solarman V5 heartbeat; waiting for Modbus response")
+		// Keep the original deadline and send budget. No acknowledgement,
+		// clock update, new FC03 request or reconnect is sent for a heartbeat.
+	}
 }
 
 func (session *readSession) complete() error {
@@ -256,7 +282,7 @@ func readOneV5Frame(reader io.Reader) ([]byte, error) {
 	}
 	payloadLength := int(binary.LittleEndian.Uint16(header[1:3]))
 	totalLength := payloadLength + 13
-	if totalLength < 18 || totalLength > maxV5FrameLength {
+	if totalLength < v5HeartbeatLength || totalLength > maxV5FrameLength {
 		return header, fmt.Errorf("refusing V5 response length %d", totalLength)
 	}
 

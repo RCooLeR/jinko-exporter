@@ -150,8 +150,12 @@ func TestClientBMSMirrorsAreDistinctUncachedAndKeepExactBudgets(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(snapshot.Metrics) != 97 {
-					t.Fatalf("metrics = %d, want 97", len(snapshot.Metrics))
+				wantCount := 85
+				if metadata {
+					wantCount = 97
+				}
+				if len(snapshot.Metrics) != wantCount {
+					t.Fatalf("metrics = %d, want %d", len(snapshot.Metrics), wantCount)
 				}
 				want := map[string]float64{"B_T1": 28, "B_V1": 601.7, "B_left_cap1": 100, "B_C1": 0.16,
 					"BMS_C_V": 648, "BMS_D_C_L": 22, "BMS_SOC": 100, "BMS_B_V1": 615.2, "BMST": 22}
@@ -185,11 +189,11 @@ func TestClientBMSMirrorsAreDistinctUncachedAndKeepExactBudgets(t *testing.T) {
 						t.Fatalf("unvalidated field %s published", key)
 					}
 				}
-				wantReads := 26
+				wantReads := 25
 				if fetch == 0 {
-					wantReads = 28
+					wantReads = 27
 					if metadata {
-						wantReads = 32
+						wantReads = 31
 					}
 				}
 				conn := dialer.connection(fetch)
